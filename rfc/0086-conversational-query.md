@@ -25,17 +25,15 @@ A one-shot `query` uses the supplied model and credential for that request. A `C
 ## API
 
 ```
-Keyspaces = list<Collection>
-
 Cluster.conversationalQuery() -> ConversationalQuery
 
 ConversationalQuery
     query(prompt string,
-          keyspaces Keyspaces,
+          keyspaces list<ConversationalKeyspace>,
           [options ConversationalQueryOptions])
         -> ConversationalResult
 
-    beginChat(keyspaces Keyspaces,
+    beginChat(keyspaces list<ConversationalKeyspace>,
               [options ConversationalBeginChatOptions])
         -> ConversationalQueryChat
 
@@ -54,6 +52,10 @@ ConversationalQueryChat
 ConversationalQueryChatHandle
     toJson() -> string
     fromJson(json string) -> ConversationalQueryChatHandle   // static; local operation
+
+ConversationalKeyspace
+    ConversationalKeyspace(bucketName string, scopeName string, collectionName string)
+    fromCollection(collection Collection) -> ConversationalKeyspace   // static; local operation
 
 ConversationalResult
     rows                                          // normal Query row handling
@@ -226,7 +228,9 @@ The SDK must reject model options unsupported by the selected credential path. T
 
 ## One-shot Query
 
-`query` submits a single natural-language prompt with at least one caller-supplied `Collection`. It returns the generated statement when present, together with any execution results. The SDK must reject an empty keyspace list with `InvalidArgumentException`.
+`query` submits a single natural-language prompt with at least one caller-supplied `ConversationalKeyspace`. It returns the generated statement when present, together with any execution results. The SDK must reject an empty keyspace list with `InvalidArgumentException`.
+
+`ConversationalKeyspace` holds the bucket, scope, and collection names. `fromCollection` creates a keyspace from an existing `Collection`. Applications that already have the names can create a keyspace without opening the bucket.
 
 ## Chat Lifecycle
 
@@ -352,7 +356,7 @@ The SDK must use the `WITH` fields below for `hint`, `execute`, and `output`. It
 
 | Field       | Encoding                                                                                                                                           |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `keyspaces` | An array of fully qualified SQL++ keyspace paths, one per `Collection`, for example ``["`travel-sample`.`inventory`.`hotel`"]``. |
+| `keyspaces` | An array of SQL++ keyspace paths, one per `ConversationalKeyspace`. The SDK builds each path from the bucket, scope, and collection names, quoting each name with backticks and joining them with dots, for example ``["`travel-sample`.`inventory`.`hotel`"]``. A bucket name containing a dot, such as `tenant.eu`, stays one quoted name. |
 | `knowledge` | `useKnowledge` as a JSON boolean. Omit when unset; the server default is `false`. Send on `query` and `beginChat`; omit on `ask`. |
 | `hint`      | JSON string when supplied; otherwise omit.                                                                                                         |
 | `execute`   | JSON boolean. Omit when unset; the server default is `true`.                                                                                        |
