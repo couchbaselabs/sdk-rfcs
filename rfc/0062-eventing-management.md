@@ -973,7 +973,7 @@ Note that the “info” block can also be an object, so the deserialization at 
 
 The following list enumerates all errors which are uniquely numbered (and are going to be cross referenced from the error handling RFC once accepted).
 
-* 608 `EventingFunctionNotFound`: name is ERR\_APP\_NOT\_FOUND\_TS  
+* 608 `EventingFunctionNotFound`: name is ERR\_APP\_NOT\_FOUND\_TS or ERR\_APP\_NOT\_FOUND
   * Occurs if the function is not found  
 * 609 `EventingFunctionNotDeployed`: name is ERR\_APP\_NOT\_DEPLOYED  
   * Occurs if the function is not deployed, but the action expects it to  
@@ -1059,6 +1059,8 @@ The server does not provide a practical way to detect whether eventing function 
 
 # Changes
 
+* Revision \#17 (2026-10-20 \- Dimitris Christodoulou):
+  * Mapped ERR\_APP\_NOT\_FOUND to `EventingFunctionNotFound`.
 * Revision \#16 (2026-04-28 \- Dimitris Christodoulou):
   * Added `Resuming` enum value for `EventingFunctionStatus`.
 * Revision \#15 (2026-04-28 \- Dimitris Christodoulou):
@@ -1121,14 +1123,14 @@ The server does not provide a practical way to detect whether eventing function 
 
 | SDK | Representative | Date | Revision |
 | :---- | :---- | :---- | :---- |
-| C++ | Sergey Avseyev | 2026-05-06 | 16 |
-| Ruby | Sergey Avseyev | 2026-05-06 | 16 |
-| Go | Dimitris Christodoulou | 2026-04-28 | 16 |
-| Rust | Charles Dixon | 2026-04-27 | 14 |
-| Java  | David Nault | 2026-04-28 | 16 |
-| Kotlin | David Nault | 2026-04-28 | 16 |
+| C++ | Sergey Avseyev | 2026-10-21 | 17 |
+| Ruby | Sergey Avseyev | 2026-10-21 | 17 |
+| Go | Dimitris Christodoulou | 2026-10-20 | 17 |
+| Rust | Matt Wozakowski | 2026-10-20 | 17 |
+| Java  | David Nault | 2026-10-20 | 17 |
+| Kotlin | David Nault | 2026-10-20 | 17 |
 | .NET | Jeffry Morris | 2026-05-06 | 16 |
 | NodeJS | Jared Casey | 2026-05-06 | 16 |
-| PHP | Sergey Avseyev | 2026-05-06 | 16 |
+| PHP | Sergey Avseyev | 2026-10-21 | 17 |
 | Python | Jared Casey | 2026-05-06 | 16 |
-| Scala | Graham Pople | 2026-04-30 | 16 |
+| Scala | Graham Pople | 2026-10-20 | 17 |
