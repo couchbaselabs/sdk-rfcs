@@ -419,6 +419,8 @@ Unless this RFC specifies another error, arguments that the SDK rejects before s
 
 The SDK must preserve the server code, message, and `reason` in the Query error context, subject to credential redaction. `reason` may be a nested Query error with its own `code` or a plain string.
 
+The Query error context may include the prompt as part of the statement. If the SDK logs the prompt, including through an error context, it must apply its usual user-data redaction rules for Query statements.
+
 The mappings below apply only to Conversational Query operations. When a response contains multiple Query errors, the first top-level Query error determines both the SDK error mapping and any error-specific routing rule. Nested errors affect handling only where this RFC explicitly says so.
 
 | Code  | SDK handling                                                                                                                                     |
