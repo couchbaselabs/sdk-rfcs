@@ -20,6 +20,11 @@ Core design aims:
   * A particular note here is that reproducing an issue with fuller logging is often a difficult request for users, for a multitude of reasons. 
 * Be descriptive rather than prescriptive.  The objective here is explicitly _not_ to make every SDK output identical character-level logging.      
 
+Out-of-scope:
+
+* This RFC applies to the operational SDKs only.
+* couchbase2:// is not covered here.
+
 ## Log levels
 
 This RFC assumes that SDK logging is available at INFO by default, and is designed around that.
@@ -116,6 +121,141 @@ DEBUG Ignored config for bucket [travel-sample] from 10.0.0.13:11210: revision 1
 WARN Ignored config for bucket [travel-sample] from 10.0.0.13:11210, as it could not be parsed (Unexpected end of JSON input at offset 18233): {"rev":4521,...
 ```
 
+### KV connections
+
+Key design considerations:
+
+* KV connections are expected to stay up for the lifetime of the application, barring rebalances, so any change to one is rare and significant.
+* They are also a key source of information when triaging, and we want the lifecycle to be clear.
+* We try to heuristically separate connection problems by looking at whether the node is still in the topology, to reduce times we see warnings during rebalances, though this cannot be done perfectly.
+* Failing to connect to, or losing a connection to, a node in the cluster is a real problem, so is a warning.
+
+Each connection attempt ends in one of these outcomes:
+
+| Attempt outcome | Level | Periodic stats counter |
+|---|---|---|
+| Connected: ready for operations | INFO | `connect ok` |
+| Connect failed: at any stage before ready for operations | WARN, or INFO if the node is no longer in the current topology | `connect fail`, by category |
+
+Throughout, connected means ready for operations, not TCP connected.
+A failure at any stage before that, including authentication, is a connect failure.
+Every attempt counts towards `connect attempts`.
+
+A connected connection later ends in one of these ways:
+
+| Ending | Level | Periodic stats counter |
+|---|---|---|
+| Unexpected disconnect | WARN, or INFO if the node is no longer in the current topology | `disconnect unexpected` |
+| Closed | INFO | `disconnect closed` |
+
+The periodic stats `disconnect unexpected` counter, and the `breakdownOnUnexpectedDisconnects` trigger, count unexpected disconnects as defined here.
+
+Once the node has left the topology the SDK expects to stop reaching it, so this is useful context rather than a warning.
+SDKs use the topology as they currently know it, and use WARN where they cannot easily tell.  It is accepted that this will be best-effort.
+
+Logging the start of each attempt is optional, at INFO, as the connected and connect failed lines carry the attempt number and duration.
+
+Local and remote addresses are subject to the SDK's usual log redaction for system-level data.
+
+Logging a connection event must never fail or affect the handling of the connection.
+
+#### Connected
+
+A connection is connected once it is ready for operations: TCP connected, and TLS, HELLO, authentication and select bucket all completed, as applicable.  (GCCCP connections will skip the select bucket, in particular).
+
+The log line must contain:
+
+* The remote address, and whether TLS is used.
+* The local address.
+* The bucket, if any (subject to the SDK's usual log redaction for user data).  Skipped for GCCCP.
+* The connection ID the SDK sent to the server in HELLO, so the connection can be matched with the server's logs.
+* The attempt number, and how long the attempt took.
+
+It may contain why the connection was made, where the SDK knows it: for example initial bootstrap, a node added in a given config revision, or reconnecting after an unexpected disconnect.
+This shows how the SDK reacted to a new config.
+This may not always be easily determined and is best-effort.
+
+It may optionally contain how long each stage of the attempt took.
+
+The line is logged at INFO.
+The SDK should aim for a single INFO line per successful connection, to avoid spam.  It can log more (e.g. for successful stages before that), but ideally these will be at DEBUG.
+
+#### Connect failed
+
+The log line must contain:
+
+* The remote address, and whether TLS is used.
+* If the failure came after TCP connected: the local address, and the connection ID, so the failure can be matched with the server's logs.
+* The bucket, if any.
+* The attempt number, and how long the attempt took.
+* The stage the attempt reached: `tcp`, `tls`, `hello`, `auth` or `select_bucket`.  For SDKs that pipeline these, it would be appropriate to show the set that was successfully achieved vs the one(s) that failed.
+* The category, using the connection failure categories from the periodic stats: `ConnectTimeout`, `ConnectionRefused`, `TlsFailure`, `AuthenticationFailure` or `Other`.
+* The underlying error.
+
+It may contain why the connection was being made, as for connected.
+It may optionally contain when the next attempt will be made, and whether the node is in the current topology.
+
+The line is logged at WARN, or INFO if the node is no longer in the current topology.
+The one exception is select bucket failing with KV status `NOT_FOUND` (0x01), which may be logged at DEBUG.
+The node does not have the bucket, which is expected for a node that does not run the KV service, such as a seed node in a cluster using multi-dimensional scaling.
+A bucket that genuinely does not exist, or that the user has no access to, returns `NO_ACCESS` (0x24) instead, and is logged at WARN as normal.
+Every other connect failure follows the levels above.
+
+#### Unexpected disconnects and closes
+
+A connected connection can end in two ways:
+
+| Connection ended because | Ending |
+|---|---|
+| The application shut down the SDK or closed the bucket | Closed |
+| The node, or its KV service, was removed from the config (e.g. after a rebalance-out or failover) | Closed |
+| The SDK chose to reconnect (e.g. after the application changed security settings) | Closed |
+| The SDK is reducing the number of connections it keeps to a node | Closed |
+| The server closed it (e.g. a node restart or crash, the bucket being deleted, or the user's credentials being changed or removed) | Unexpected disconnect |
+| The network closed it (e.g. a connection reset, a keepalive timeout, or a firewall or load balancer ending an idle connection) | Unexpected disconnect |
+| The SDK closed it in response to an error (e.g. a protocol error, a failed write, or reauthentication failing) | Unexpected disconnect |
+
+In short, an unexpected disconnect is any end that the SDK did not plan, whoever initiated it.
+If the server closes the connection before the SDK has a config without the node, as can happen in a rebalance-out or failover, it is an unexpected disconnect.
+Once the SDK has decided to close a connection, however it then ends counts as closed.  For example, during shutdown the server may close the connection before the SDK's own close completes.
+
+A failed reauthentication (e.g. on a JWT refresh) is treated as an authentication failure, and the resulting disconnect gives that as its reason.
+
+The log line must contain:
+
+* The remote address.
+* The local address.
+* The bucket, if any.
+* The connection ID sent in HELLO.
+* How long the connection was up.
+* The reason: for an unexpected disconnect, the underlying error, or that the server closed it.  For a close, why the SDK closed it, including the config revision if the node was removed from the config.
+
+It may optionally contain how many operations were in flight on the connection, and whether the node is in the current topology.
+
+#### HTTP service connections
+
+Connections to the HTTP services (query, search and so on) use the same outcomes, definitions and facts as KV, but are far more numerous and transient, so are logged differently:
+
+* Attempts, connected and closed, including idle closes: DEBUG.
+* Connect failed: as for KV.
+* Unexpected disconnect while a request was in flight: as for KV.
+* Unexpected disconnect while idle: DEBUG, and counted as `disconnect closed(idle)` in the periodic stats rather than `disconnect unexpected`.
+
+The connection ID only applies where the service has one.
+
+#### Examples
+
+```
+INFO Connected to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, attempt 1 in 38ms (node added in revision 1.4520)
+WARN Failed to connect to KV 10.0.0.14:11207 (TLS) for bucket [travel-sample], attempt 3 after 2500ms, at stage tcp: ConnectionRefused (Connection refused); retrying in 500ms
+INFO Failed to connect to KV 10.0.0.15:11207 (TLS) for bucket [travel-sample], attempt 2 after 10000ms, at stage tcp: ConnectTimeout (connect timed out); node is no longer in the topology
+WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (server returned AUTH_ERROR)
+WARN KV connection to 10.0.0.14:11207 for bucket [travel-sample], local 10.0.1.5:53140, id 00000F0C1A2B3C4D/000000000000A4F7, disconnected unexpectedly after 54m18s: Connection reset by peer; reconnecting
+INFO KV connection to 10.0.0.16:11207 for bucket [travel-sample], local 10.0.1.5:53151, id 00000F0C1A2B3C4D/000000000000A4F9, disconnected unexpectedly after 3h02m: closed by server; node is no longer in the topology
+INFO Closed KV connection to 10.0.0.17:11207 for bucket [travel-sample], local 10.0.1.5:53160, id 00000F0C1A2B3C4D/000000000000A4FB, after 3h02m: node removed in revision 1.4581
+WARN Query connection to 10.0.0.12:18093, local 10.0.1.5:53300, disconnected unexpectedly after 2.1s with a request in flight: Connection reset by peer
+```
+
 ## Periodic stats
 
 The SDK collects a compact summary of its operations, connections, internal pressure and process resources, and logs it at INFO once per interval.
@@ -138,32 +278,32 @@ One line per service that had any activity (operations or connection activity) i
 Each line always has the same fields (except `retry`, which is omitted if there were no retries), so they are easy to grep and compare:
 
 ```
-kv    n=1.2M err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.1 max=6/31@14:03:12 · conn attempts=0 ok=0 fail=0 dropped=0 closed=0
-query n=8.1k err=0 ms p50=12 p99=95 max=410@14:01:40 · conn attempts=12 ok=12 fail=0 dropped=0 closed=12(idle=12)
-net   inflight max=1.1k(retry_wait=0 io_queued=2) · out_buf max=48KB
+kv    n=1.2M err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.1 max=6/31@14:03:12 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
+query n=8.1k err=0 ms p50=12 p99=95 max=410@14:01:40 · connect attempts=12 ok=12 fail=0 · disconnect unexpected=0 closed=12(idle=12)
+net   inflight max=1.1k(retry_wait=0 io_queued=2) · out_buf max=48KB · sched_lag max=1ms
 sys   cpu proc avg=22% max=41% host avg=35% max=60% · heap avg=1.1GB max=1.6GB/2GB after_gc=0.9GB · rss max=2.3GB/3GB · gc n=31 total=420ms max=38ms@14:02:55
 ```
 
 The fields capture stats over the last window (5 minutes by default):
 
-* Service lines are labelled with the service identifiers from [RFC 0067](0067-extended-sdk-observability-rto-v2.md): `kv`, `query`, `search`, `analytics`, `views`, `management`, `eventing`.  While this sounds excessively, in many cases we will only see zero or one HTTP lines.
+* Service lines are labelled with the service identifiers from [RFC 0067](0067-extended-sdk-observability-rto-v2.md): `kv`, `query`, `search`, `analytics`, `views`, `management`, `eventing`.  While this sounds excessive, in many cases we will only see zero or one HTTP lines.
   Each has: op count; errors, split by error name when non-zero; latency p50/p99/max, with the time the max was first reached.
   KV shows server-reported duration alongside application-observed latency (`srv/app`).
-  `conn`: connection attempts, successes, failures (split by category when non-zero), unexpected drops from the server-side, and closes the SDK initiated (with idle closes for HTTP services, whose connections are much more transient than KV's).
-* `net`: the most SDK-specific line.  The aim here is to show useful internals.  The sample line here shows retries by retry reason (non-zero only); peak in-flight ops, and how many of those were waiting on a retry backoff or queued for an IO thread; and peak bytes buffered for writing across all connections.
+  `connect`: connection attempts, successes (ready for operations), and failures (split by category when non-zero).  `disconnect`: unexpected disconnects, and planned closes (with idle closes for HTTP services, whose connections are much more transient than KV's).  Both as defined in [KV connections](#kv-connections).
+* `net`: the most SDK-specific line.  The aim here is to show useful internals.  The sample line here shows retries by retry reason (non-zero only); peak in-flight ops, and how many of those were waiting on a retry backoff or queued for an IO thread; peak bytes buffered for writing across all connections; and `sched_lag`, how far past their due time the SDK's own scheduled tasks ran.  A large `sched_lag` points to the process being starved, e.g. by GC pauses or application code blocking SDK threads.
 * `sys`: process and host CPU; heap; resident memory (with container limit where available).  And a platform-specific GC.
 
 When non-zero, the categories look like this:
 
 ```
-kv    n=1.1M err=6(UnambiguousTimeout=3 AmbiguousTimeout=1 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · conn attempts=4 ok=1 fail=3(ConnectTimeout=2 ConnectionRefused=1) dropped=1 closed=0
-query n=8.0k err=1(InternalServerFailure=1) ms p50=12 p99=96 max=2010@14:03:12 · conn attempts=12 ok=12 fail=0 dropped=0 closed=12(idle=12)
-net   retry KV_NOT_MY_VBUCKET=120 SOCKET_CLOSED_WHILE_IN_FLIGHT=35 · inflight max=4.2k(retry_wait=40 io_queued=3.1k) · out_buf max=1.2MB
+kv    n=1.1M err=6(UnambiguousTimeout=3 AmbiguousTimeout=1 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect attempts=4 ok=1 fail=3(ConnectTimeout=2 ConnectionRefused=1) · disconnect unexpected=1 closed=0
+query n=8.0k err=1(InternalServerFailure=1) ms p50=12 p99=96 max=2010@14:03:12 · connect attempts=12 ok=12 fail=0 · disconnect unexpected=0 closed=12(idle=12)
+net   retry KV_NOT_MY_VBUCKET=120 SOCKET_CLOSED_WHILE_IN_FLIGHT=35 · inflight max=4.2k(retry_wait=40 io_queued=3.1k) · out_buf max=1.2MB · sched_lag max=1.4s
 ```
 
 For consistency across SDKs, names come from the existing RFCs wherever possible:
 
-* Operation errors use the [RFC 0058](0058-error-handling.md) error name without any `Exception` suffix (e.g. `UnambiguousTimeout`, `RequestCanceled`).  Where an error has no RFC name, the SDK uses its own error name.
+* Operation errors use the [RFC 0058](0058-error-handling.md) error name without any `Exception` suffix (e.g. `UnambiguousTimeout`, `RequestCanceled`).  Where an error has no RFC name, the SDK uses its own error name, also without the suffix.  This includes generic errors (e.g. `Query` for `QueryException` and `Couchbase` for `CouchbaseException`) and platform errors (e.g. `IllegalArgument` for Java's `IllegalArgumentException`).
 * Retry reasons use the [RFC 0049](0049-sdk3-retry-handling.md) names (e.g. `KV_NOT_MY_VBUCKET`).  Where an SDK's retry reason has no RFC equivalent, it uses its own name.
 * Connection failures use these categories:
   * `ConnectTimeout`: the connection attempt timed out.
@@ -174,11 +314,29 @@ For consistency across SDKs, names come from the existing RFCs wherever possible
 
 Errors only include real failures.  Particularly useful to capture are: timeouts, cancellations (including the SDK cancelling in-flight ops when a connection drops), service/node/endpoint unavailable, authentication failures, and internal errors.
 Rather than listing what to include, we define what to exclude, so that new error types count by default.
-Expected KV outcomes that applications commonly use as control flow are excluded entirely: `DocumentNotFound`, `DocumentExists`, `CasMismatch`, `DocumentLocked`, and sub-document path errors.
+Expected KV outcomes that applications can reasonably use as control flow are excluded entirely.  The obvious ones are `DocumentNotFound`, and `DocumentExists` for caching use-cases, and we will also include `CasMismatch`, `DocumentLocked`, `PathNotFound`, `PathExists` and `PathMismatch`.
+Operations failing with one of these are regarded as successful for the purposes of this RFC, and count towards the op count and latency as normal.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
 Every included error other than a timeout counts towards `breakdownOnOperationErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
 
+What counts as an operation, and how it is measured:
+
+* An operation is one call to a user-facing SDK API, however many requests the SDK sends to perform it.  For example, a `getAnyReplica`, a range scan, and a query that the SDK first has to prepare each count once.
+* Requests the SDK makes for its own purposes are not counted: pings (including those made by `waitUntilReady`), polling for durability or for management changes to take effect, config fetches, and so on.
+* Transactions do not get a line of their own.  The KV and query operations performed within a transaction are counted under those services.
+* Latency runs from the operation starting to it completing.  For streaming services (query, analytics, search, views) it should run to the end of the stream where practical, rather than to the first response, so that errors arriving mid-stream are also captured.
+* `srv` is the duration the server reports in the KV response, shown as `-` if it was not reported.  Where an operation was retried, it is the last attempt's.
+* p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact, and its time is when the operation that first reached it completed.
+
 The separator is `·` (U+00B7), which is in Latin-1 and survives most log pipelines.
+
+### Windows
+
+Interval and sub-window boundaries are aligned to the clock where practical (e.g. with the defaults, sub-windows start on whole minutes), so they are easy to correlate with other logs.
+The first interval after startup is therefore usually partial.
+The SDK also emits a final, partial interval on shutdown, so stats leading up to it are not lost.
+
+Each interval's output should be preceded by something identifying the SDK instance, for applications that create more than one (in the JVM SDK, a header line with the core ID).
 
 ### Breakdowns
 
@@ -187,10 +345,10 @@ The solution is breakdowns.
 If any breakdown threshold is met, the reasons are appended to the first line, and each line is followed by one line per sub-window, so the interval containing the problem can be seen at finer resolution:
 
 ```
-kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · conn attempts=1 ok=1 fail=0 dropped=1 closed=0 · issue detected: kv op_errors=2≥1, gc max=1.9s≥500ms
- └ 14:00 kv    n=240k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.0 max=5/28 · conn attempts=0 ok=0 fail=0 dropped=0 closed=0
+kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect attempts=1 ok=1 fail=0 · disconnect unexpected=1 closed=0 · issue detected: kv op_errors=2≥1, gc max=1.9s≥500ms
+ └ 14:00 kv    n=240k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.0 max=5/28 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
  ...
- └ 14:04 kv    n=233k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.2 max=6/40 · conn attempts=0 ok=0 fail=0 dropped=0 closed=0
+ └ 14:04 kv    n=233k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.2 max=6/40 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
 query ...
  └ 14:00 query ...
  ...
@@ -203,23 +361,19 @@ In addition SDKs are free to implement additional ones, following these design a
 
 * We do not want to concern users about the kinds of occasional one-off transient issues that are inevitable in large-scale distributed computing.  This is why timeouts get a separate breakdown trigger to other errors.
 
-
-
 Sub-window lines omit the `@time` annotations and limits.
 Sub-windows are always collected, so the breakdown covers the interval in which the problem occurred, rather than only subsequent ones.
-
-
 
 ### Configuration
 
 | Setting | Default | Notes |
 |---|---|---|
-| `mode` | `LOG` | `LOG`: collect and log.  `COLLECT_ONLY`: collect, available on demand only.  `DISABLED`: do not collect. |
-| `interval` | 5m | Any value above 0. (<=0 raises an `InvalidArgumentException`) |
-| `subWindows` | 5 | Number of sub-windows per interval, for the breakdown.  0 or 1 disables the breakdown. <=0 disables this trigger. |
+| `mode` | `LOG` | `LOG`: collect, log, and deliver to the application.  `COLLECT_ONLY`: collect and deliver to the application, but do not log.  `DISABLED`: do not collect. |
+| `interval` | 5m | Minimum 10s, to prevent excessive logging.  Lower values raise an `InvalidArgumentException`. |
+| `subWindows` | 5 | Number of sub-windows per interval, for the breakdown.  0 or 1 disables the breakdown. |
 | `breakdownOnOperationErrors` | 1 | Failed operations, excluding timeouts and expected errors. <=0 disables this trigger. |
 | `breakdownOnOperationTimeouts` | 10 | Timed out operations (`UnambiguousTimeout` or `AmbiguousTimeout`).  <=0 disables this trigger. |
-| `breakdownOnUnexpectedDisconnects` | 1 | Established connections lost without the SDK initiating it. <=0 disables this trigger. |
+| `breakdownOnUnexpectedDisconnects` | 1 | Unexpected disconnects, as defined in [KV connections](#kv-connections). <=0 disables this trigger. |
 | `breakdownOnAvgProcessCpuPercent` | 90 | Mean process CPU over the interval, as a percentage of all available cores.  The mean rather than the peak, so brief spikes do not trigger it. <=0 disables this trigger. |
 
 A value of < 0 for any numerical value raises an `InvalidArgumentException`.
@@ -230,10 +384,14 @@ Triggering on excess internal network queues, or particular errors from network 
 couchbase2:// is out of scope of this initial RFC, but for each trigger, do consider if the SDK will be able to support it on that protocol in future.  
 If not, if the user tries to set it along with couchbase2:// then throw a `FeatureNotAvailableException`.
 
-### On-demand access
+### Delivery to the application
 
-SDKs provide an API returning the stats for the last completed interval, available in `LOG` and `COLLECT_ONLY` modes.
-It returns an object exposing only the human-readable text (as logged) and a JSON export.
+In `LOG` and `COLLECT_ONLY` modes, the SDK delivers each interval's stats to the application, so it can store them wherever it chooses.
+This is push-based: there is no API to fetch stats on demand.
+
+The mechanism is SDK-specific.  A callback configured alongside the other settings is a sensible default.  SDKs with an existing mechanism for this should use it: for example the JVM SDK publishes an event on its event bus.
+
+The stats are delivered as an object exposing only the human-readable text (as logged) and a JSON export.
 Both formats are explicitly undefined and may change in any release: the intent is that users can store them as an opaque blob for debugging, not parse them.
 
 
