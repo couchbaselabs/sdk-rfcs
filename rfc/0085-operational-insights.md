@@ -823,8 +823,9 @@ Sends an HTTP request to the server.
 type FetchResultsOptions {
     Deserializer(Deserializer) FetchResultsOptions
 
-    /// Maximum time to wait for the server to begin responding.
-    /// See Timeouts below.
+    /// Maximum time to wait for the server to begin responding
+    /// (time to first byte). Does not apply once the response has
+    /// started, and does not bound the stream. See Timeouts below.
     /// Default = TimeoutOptions.HandleRequestTimeout (10 seconds)
     Timeout(Duration) FetchResultsOptions
 }
@@ -836,9 +837,11 @@ The SDK should return a `QueryResult` which is the mechanism the application wil
 
 **Timeouts**
 
-`FetchResultsOptions.Timeout` applies from sending the request until the SDK receives the start of the response. If the response has not started within `Timeout`, the SDK should raise a `TimeoutException`. Retries during this phase count toward the same `Timeout`. After the response starts, each SDK should rely on its HTTP client's idle or read timeout so a stalled server does not block the application indefinitely.
+`FetchResultsOptions.Timeout` applies from sending the request until the SDK receives the start of the response. If the response has not started within `Timeout`, the SDK should raise a `TimeoutException`. Retries during this phase count toward the same `Timeout`. `Timeout` does not apply once the response has started.
 
-Unlike the synchronous query API, the stream as a whole is not bounded by a client-side timeout. The query has already completed on the server, and the application controls how quickly results are consumed. This is an intentional exception to the Timeout section of the [Columnar API Streaming RFC][sdk-rfc-0081]. Applications must close or cancel the `QueryResult` when they stop consuming it, and SDKs should release the underlying connection when this happens. An application that keeps an open `QueryResult` without consuming or closing it holds its connection indefinitely. A client-side limit on the whole stream may be added later if users need one (see Out of Scope).
+After the response starts, the SDK relies on its HTTP client's read or idle timeout. If the server stops sending data while the SDK is waiting for it, the SDK should raise a `TimeoutException` instead of waiting indefinitely. This timeout is not configurable by users (see [HTTP Client Tunables](#http-client-tunables)). If the SDK's HTTP client has no such timeout by default, the SDK should configure one, on a best-effort basis. This applies to both the streaming and buffered APIs (see the [Columnar API Streaming RFC][sdk-rfc-0081]).
+
+Unlike the synchronous query API, the stream as a whole is not bounded by a client-side timeout. As long as the server keeps sending data, the stream continues. The query has already completed on the server, and the application controls how quickly results are consumed. This is an intentional exception to the Timeout section of the [Columnar API Streaming RFC][sdk-rfc-0081]. Applications must close or cancel the `QueryResult` when they stop consuming it, and SDKs should release the underlying connection when this happens. An application that keeps an open `QueryResult` without consuming or closing it holds its connection indefinitely. A client-side limit on the whole stream may be added later if users need one (see Out of Scope).
 
 **Errors and Retries**
 
