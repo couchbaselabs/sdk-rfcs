@@ -36,11 +36,9 @@ This is unavoidably platform-specific, so this section will detail the user-faci
 The key requirement here is that an SDK should aim to tell the user if they do not have SDK logging going into their application logs.
 
 This is within reasonable bounds: we will not aim to determine if the application has enabled application logging in general.  
-We will not aim to determine if the user has explicitly disable SDK logging from appearing in their application logging.
+We will not aim to determine if the user has explicitly disabled SDK logging from appearing in their application logging.
 
 The goal is more to help users know that SDK logging exists, and ideally, guide them towards enabling it.
-
-In many SDKs the logging TODO
 
 ## Key events
 
@@ -254,6 +252,70 @@ WARN KV connection to 10.0.0.14:11207 for bucket [travel-sample], local 10.0.1.5
 INFO KV connection to 10.0.0.16:11207 for bucket [travel-sample], local 10.0.1.5:53151, id 00000F0C1A2B3C4D/000000000000A4F9, disconnected unexpectedly after 3h02m: closed by server; node is no longer in the topology
 INFO Closed KV connection to 10.0.0.17:11207 for bucket [travel-sample], local 10.0.1.5:53160, id 00000F0C1A2B3C4D/000000000000A4FB, after 3h02m: node removed in revision 1.4581
 WARN Query connection to 10.0.0.12:18093, local 10.0.1.5:53300, disconnected unexpectedly after 2.1s with a request in flight: Connection reset by peer
+```
+
+### DNS SRV
+
+Key design considerations:
+
+* Most connection strings that qualify for a DNS SRV lookup are not intended to use one, so a lookup that finds no record is normal, and must not look like a problem.
+* The SDKs fall back on a failed DNS SRV lookup, and having the failure be at WARNING has been a source of confusion.
+* Where the seed nodes came from is key context for triaging a later bootstrap failure.
+
+The lookup is logged each time the SDK performs one: when bootstrapping, and whenever re-resolving later.
+When the SDK performs a lookup is defined by the connection string rules (broadly a single hostname with no port), and is not changed by this RFC.
+Optional: if the connection string does not qualify, or DNS SRV is disabled, this could be usefully logged at INFO.
+
+It is useful to know whether DNS SRV resolution was expected to take place.
+These are the only things that count as evidence:
+
+* The hostname ends with `.cloud.couchbase.com`, a Capella hostname, which always uses DNS SRV.
+* The hostname starts with `_couchbase._tcp.` or `_couchbases._tcp.`: the user has given the record name itself.
+* It is a re-resolution, and an earlier lookup for this cluster returned `FOUND`.
+
+A `couchbases://` scheme is not evidence.
+
+This evidence is then used to decide what level to log at.   
+Each lookup has one of these outcomes:
+
+| Outcome | Meaning | Level | Level with evidence that DNS SRV was intended |
+|---|---|---|---|
+| `FOUND` | One or more records returned | INFO | INFO |
+| `NO_RECORD` | The name does not exist (NXDOMAIN), or exists with no SRV records | INFO | WARN |
+| `TIMEOUT` | The lookup timed out | INFO | WARN |
+| `ERROR` | Any other failure (e.g. SERVFAIL, the query being refused, or no usable nameserver) | INFO | WARN |
+
+The log line must contain:
+
+* The hostname from the connection string.
+* The record name queried (e.g. `_couchbases._tcp.cb.example.com`).
+* Whether this is the initial lookup or a re-resolution.
+* The outcome.
+* How long the lookup took.
+* For `FOUND`: the targets and ports returned.  For a re-resolution, also whether they differ from the current seed nodes.
+* Otherwise: the underlying error, and what the SDK does next (e.g. treating the hostname as a regular seed node).
+* If logged at WARN: the evidence that DNS SRV was intended.
+
+It may optionally contain the nameserver used, and the timeout applied, where the SDK knows them.
+
+The hostname, record name, targets and nameserver are subject to the SDK's usual log redaction for system-level data.
+
+At INFO, the line should read as normal operation, as falling back to the hostname is the usual outcome when there is no DNS SRV record.
+It should lead with what the SDK is doing, be a single short sentence, and avoid wording that suggests an error, such as "failed", "error" or a stack trace.
+For example, "No DNS SRV record for db.example.com, so treating it as a regular hostname", rather than "DNS SRV lookup failed (name not found). This is expected if there is no DNS SRV record…".
+Explanation and advice are kept for the WARN line, where there is evidence that DNS SRV was intended.
+
+A later bootstrap failure must also summarise the outcome of the most recent lookup, as defined in the bootstrap event.
+
+Examples:
+
+```
+INFO DNS SRV lookup for cb.example.com (_couchbases._tcp.cb.example.com) found 3 records in 12ms: node1.example.com:11207, node2.example.com:11207, node3.example.com:11207
+INFO No DNS SRV record for db.example.com (_couchbase._tcp.db.example.com, NO_RECORD: NXDOMAIN, 4ms), so treating it as a regular hostname
+INFO Treating db.example.com as a regular hostname, as its DNS SRV lookup did not complete in time (_couchbases._tcp.db.example.com, TIMEOUT, 500ms)
+WARN DNS SRV lookup for cb.abc123.cloud.couchbase.com (_couchbases._tcp.cb.abc123.cloud.couchbase.com): TIMEOUT after 500ms, so treating it as a regular hostname.  This is a Capella hostname, which requires DNS SRV, so bootstrap will likely fail.  Check DNS resolution from this machine.
+WARN DNS SRV re-resolution for cb.example.com (_couchbases._tcp.cb.example.com): ERROR (SERVFAIL) after 31ms, keeping the current seed nodes.  An earlier lookup found records, so DNS SRV is in use.
+INFO DNS SRV re-resolution for cb.example.com (_couchbases._tcp.cb.example.com) found 3 records in 9ms, which differ from the current seed nodes: node4.example.com:11207, node5.example.com:11207, node6.example.com:11207
 ```
 
 ## Periodic stats
