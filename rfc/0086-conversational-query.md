@@ -415,7 +415,7 @@ When present, `metrics.generatedStatementExecuted` is exposed through `Conversat
 
 Except for the rules below, normal Query error handling (RFC 0058) applies.
 
-Unless this RFC specifies another error, invalid arguments raise `InvalidArgumentException`.
+Unless this RFC specifies another error, arguments that the SDK rejects before sending a request raise `InvalidArgumentException`.
 
 The SDK must preserve the server code, message, and `reason` in the Query error context, subject to credential redaction. `reason` may be a nested Query error with its own `code` or a plain string.
 
@@ -426,11 +426,15 @@ The mappings below apply only to Conversational Query operations. When a respons
 | 19220 | Too many natural-language requests are waiting on the receiving node. `RateLimitedException`. |
 | 19221 | A natural-language request waited too long for admission on the receiving node. `RateLimitedException`. |
 | 19222 | Natural-language processing is disabled on the receiving node. `FeatureNotAvailableException`. |
+| 19226 | Model `name` was supplied without `provider`. `InvalidArgumentException`. |
+| 19228 | The model provider is not supported. `InvalidArgumentException`. |
 | 19236 | On ASK, PAUSE, or END, the receiving node has no live chat with that id. `ConversationalChatCurrentlyUnavailableException`. |
 | 19240 | The node has no available live-chat slots. `RateLimitedException`, including when nested in a 19243 `reason`; preserve both codes. |
 | 19241 | The Couchbase identity failed the chat ownership check. `AuthenticationFailureException`. |
 | 19243 | RESUME could not restore the chat on the receiving node. Except for nested 19240, no new typed exception is defined for this code: use the SDK's existing handling for an unmapped Query error. It does not prove that the persisted chat is missing. Routing follows [Routing](#routing). |
+| 19246 | The chat inactivity timeout is invalid. `InvalidArgumentException`. |
 | 19255 | RESUME found the chat already live on the receiving node. No new typed exception is defined for this code: use the SDK's existing handling for an unmapped Query error. Routing follows [Routing](#routing). |
+| 19257 | `provider` or `name` is missing. `InvalidArgumentException`. |
 
 `ConversationalChatCurrentlyUnavailableException` is new for this feature and derives directly from `CouchbaseException`. It is raised for ASK, PAUSE, and END when no owner is retained, the retained owner is unresolvable, or Query returns error 19236. Routing information is retained. The error does not establish that the chat has ended, expired, or lacks persisted state.
 
@@ -469,7 +473,7 @@ The SDK must not add a separate version check for the direct-provider path.
 
 SDK documentation should explain how to save and restore a `ConversationalQueryChatHandle`. The handle is a snapshot, so applications should save an updated handle after `beginChat`, `pause`, or `resume`. A `ConversationalQueryChatHandle` does not contain model or credential configuration. Applications must supply any model and credential configuration needed when reattaching a chat. Otherwise, a later ASK or summarizing PAUSE may fail. `beginChat` and `attachChat` do not verify model availability or model-provider credentials; related errors may surface on a later `ask` or `pause`. Documentation should explain that, on the Capella path, Query can reuse the chat's previous provider and model when both are omitted from a chat turn or summarizing PAUSE (see [MB-75056](https://jira.issues.couchbase.com/browse/MB-75056)).
 
-Documentation should state that Query's default and minimum inactivity timeouts are currently one hour. Query rejects values below this minimum with error 19246; the SDK does not enforce this minimum locally.
+Documentation should state that Query's default and minimum inactivity timeouts are currently one hour. Query rejects values below this minimum with error 19246, which the SDK raises as `InvalidArgumentException`; the SDK does not enforce this minimum locally.
 
 Documentation must explain that applications must serialize PAUSE, RESUME, and END operations on the same chat, including across `ConversationalQueryChat` instances, and any other operations whose order matters. It should explain that an explicit `resume()` may recover from `ConversationalChatCurrentlyUnavailableException`, but an ASK or lifecycle operation with an ambiguous outcome must not be blindly replayed. END does not delete a paused chat, so the application must resume it first. After END succeeds, previously serialized handles can still be attached, but they cannot continue the chat.
 
