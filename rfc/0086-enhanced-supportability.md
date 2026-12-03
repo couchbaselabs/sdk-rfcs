@@ -8,9 +8,12 @@
 
 # Summary and Motivation
 
-This work improves the supportability of the SDKs, so that issues may be more swiftly triaged by Couchbase, leading to a better experience for users.
+When a user raises an SDK issue, the first request is usually for logs.  The second is often to reproduce it with more logging enabled, which is slow and frequently impossible: the issue was intermittent, it happened in production, or the user simply cannot.
 
-It addresses specific requests from the support team, and also integrates lessons learnt over the years across the SDKs, so that all SDKs are benefiting from the knowledge.
+This RFC aims to make the first set of logs sufficient for debugging the majority of typical issues.  
+It defines the key events every SDK logs at INFO and above, plus a periodic stats summary, so that common issues can be triaged from default logs alone, and the same situation produces equivalent information consistently across SDKs.
+
+It draws on specific requests from the support team, and on lessons learnt across the SDKs over the years, so that every SDK benefits from them.
 
 # General Design
 
@@ -45,6 +48,8 @@ This is within reasonable bounds: we will not aim to determine if the applicatio
 We will not aim to determine if the user has explicitly disabled SDK logging from appearing in their application logging.
 
 The goal is more to help users know that SDK logging exists, and ideally, guide them towards enabling it.
+
+As SDK logging is not available, the warning is written once per process to stderr (or the platform's equivalent).
 
 Sample log (from Go):
 ```
@@ -102,7 +107,7 @@ The log line must contain:
 Example:
 
 ```
-WARN 2 SDK Cluster objects are now open at once, above the warning limit of 1.  This may be a resource leak: reuse a single Cluster object, and disconnect each one when it is no longer needed.  If this many is intended, raise the limit with Cluster.maxAllowedInstances(int).
+WARN 2 SDK Cluster objects are now open at once, above the warning limit of 1.  This may be a resource leak: reuse a single Cluster object, and close each one when it is no longer needed.  If this many is intended, raise the limit with <example here>.
 ```
 
 ### Risky security config
@@ -111,7 +116,7 @@ When the application creates a cluster object, the SDK logs a WARN for each of t
 
 * Server certificate verification is disabled.
 * Hostname verification is disabled, where the SDK has a separate setting for it.
-* The connection string uses a Capella hostname (ending `.cloud.couchbase.com`), but TLS is not enabled.  Capella requires TLS, so connecting will fail.  (Nb this only applies to SDKs that have an explicit option to disable TLS).
+* The connection string uses a Capella hostname (ending `.cloud.couchbase.com`), but TLS is not enabled.  Capella requires TLS, so connecting will fail.
 
 The log line must contain what was detected, and the setting that causes it.
 
@@ -141,6 +146,7 @@ For each subsequent newer config, the SDK determines which of the categories bel
 | `BUCKET_CAPABILITIES` | Bucket | `bucketCapabilities` | Yes |
 | `LOCATOR` | Bucket | `nodeLocator` | Yes |
 | `BUCKET_TYPE` | Bucket | `bucketType` | Yes |
+| `BUCKET_UUID` | Bucket | `uuid`.  A change means the bucket was deleted and recreated with the same name. | Yes |
 | `FAST_FORWARD_MAP` | Bucket | Whether `vBucketServerMap.vBucketMapForward` is present | Yes |
 | `NUM_REPLICAS` | Bucket | `vBucketServerMap.numReplicas` | Yes |
 | `NUM_PARTITIONS` | Bucket | The length of `vBucketServerMap.vBucketMap` | Yes |
@@ -262,9 +268,9 @@ The log line must contain:
 
 * The remote address, and whether TLS is used.
 * If the failure came after TCP connected: the local address, and the connection ID, so the failure can be matched with the server's logs.
-* The bucket, if any.
+* The bucket, if any (subject to the SDK's usual log redaction for metadata).
 * The attempt number, and how long the attempt took.
-* The stage the attempt reached: `tcp`, `tls`, `hello`, `auth` or `select_bucket`.  For SDKs that pipeline these, it would be appropriate to show the set that was successfully achieved vs the one(s) that failed.
+* The stage the attempt reached: `tcp`, `tls`, `hello`, `auth` or `select_bucket` (fetching the error map counts as `hello`).  For SDKs that pipeline these, it would be appropriate to show the set that was successfully achieved vs the one(s) that failed.
 * The category, using the connection failure categories from the periodic stats: `ConnectTimeout`, `ConnectionRefused`, `TlsFailure`, `AuthenticationFailure`, `BucketNotAccessible` or `Other`.
 * The underlying error.
 
@@ -383,8 +389,6 @@ It should lead with what the SDK is doing, be a single short sentence, and avoid
 For example, "No DNS SRV record for db.example.com, so treating it as a regular hostname", rather than "DNS SRV lookup failed (name not found). This is expected if there is no DNS SRV record…".
 Explanation and advice are kept for the WARN line, where there is evidence that DNS SRV was intended.
 
-A later bootstrap failure must also summarise the outcome of the most recent lookup, as defined in the bootstrap event.
-
 Examples:
 
 ```
@@ -429,7 +433,7 @@ There are several causes of certificate failures:
 
 It is very important this information be available to the user, as certificate problems are a very common failure cause, but this RFC cannot be overly prescriptive on it.
 The SDK needs to WARN about the certificate problem, as best as it can, using the information that is surfaced to it by the library/platform.
-The first two are logged on the [KV connections](#kv-connections) connect failed line (stage `tls`, or `hello` for a late TLS 1.3 alert), and should include the reason.  
+The first two are logged on the [KV connections](#kv-connections) connect failed line (stage `tls`, or `hello` for a late TLS 1.3 alert), with category `TlsFailure`, and should include the reason.  This includes the server rejecting a client certificate: although it is an authentication failure in principle, the SDK often cannot tell why a TLS handshake failed.  
 The third is logged when the SDK loads the certificate.
 
 #### Relation to KV connections
@@ -485,11 +489,11 @@ This is an exception to this RFC's focus on INFO and above, as logs at any level
 
 #### Credentials sent without TLS
 
-If the SDK is configured to send a password using SASL `PLAIN` on a connection without TLS, it logs a WARN, once, as the password is sent in clear text.
+If the SDK is configured to send a password using SASL `PLAIN` on a connection without TLS, it logs a WARN once per cluster object, when it is created (as for [Risky security config](#risky-security-config)), as the password is sent in clear text.
 
 Example:
 ```
-WARN Credentials for user [app-user] are being sent to 10.0.0.12:11210 using SASL PLAIN without TLS, so the password is sent in clear text
+WARN Credentials for user [app-user] will be sent using SASL PLAIN without TLS, so the password will be sent in clear text
 ```
 
 #### Credential updates
@@ -598,7 +602,7 @@ The fields capture stats over the last window (5 minutes by default):
   KV shows server-reported duration alongside application-observed latency (`srv/app`).
   `connect`: connection attempts, successes (ready for operations), and failures (split by category when non-zero).  `disconnect`: unexpected disconnects, and planned closes (with idle closes for HTTP services, whose connections are much more transient than KV's).  Both as defined in [KV connections](#kv-connections).
 * `net`: the most SDK-specific line.  The aim here is to show useful internals.  The sample line here shows retries by retry reason (non-zero only); peak in-flight ops, and how many of those were waiting on a retry backoff or queued for an IO thread; peak bytes buffered for writing across all connections; and `sched_lag`, how far past their due time the SDK's own scheduled tasks ran.  A large `sched_lag` points to the process being starved, e.g. by GC pauses or application code blocking SDK threads.
-* `sys`: process and host CPU; heap; resident memory (with container limit where available).  And a platform-specific GC.
+* `sys`: process and host CPU, as a percentage of all available cores (so 100% means every core fully busy); heap; resident memory (with container limit where available).  And a platform-specific GC.
 
 When non-zero, the categories look like this:
 
@@ -626,6 +630,7 @@ Expected KV outcomes that applications can reasonably use as control flow are ex
 Operations failing with one of these are regarded as successful for the purposes of this RFC, and count towards the op count and latency as normal.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
 Every included error other than a timeout counts towards `breakdownOnOperationErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
+Errors caused by the request itself (e.g. `ParsingFailure`) do trigger breakdowns.  These should not reach production, so breakdowns from them should be rare, and it saves SDKs having to classify errors.
 
 What counts as an operation, and how it is measured:
 
@@ -644,7 +649,7 @@ Interval and sub-window boundaries are aligned to the clock where practical (e.g
 The first interval after startup is therefore usually partial.
 The SDK also emits a final, partial interval on shutdown, so stats leading up to it are not lost.
 
-Each interval's output should be preceded by something identifying the SDK instance, for applications that create more than one (in the JVM SDK, a header line with the core ID).
+Each interval's output must be preceded by the SDK instance identifier (the same one logged at [SDK startup](#sdk-startup)), for applications that create more than one (in the JVM SDK, a header line with the core ID).
 
 ### Breakdowns
 
@@ -653,7 +658,7 @@ The solution is breakdowns.
 If any breakdown threshold is met, the reasons are appended to the first line, and each line is followed by one line per sub-window, so the interval containing the problem can be seen at finer resolution:
 
 ```
-kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect attempts=1 ok=1 fail=0 · disconnect unexpected=1 closed=0 · issue detected: kv op_errors=2≥1, gc max=1.9s≥500ms
+kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect attempts=1 ok=1 fail=0 · disconnect unexpected=1 closed=0 · issue detected: kv op_errors=2≥1, kv disconnects=1≥1, gc max=1.9s≥500ms
  └ 14:00 kv    n=240k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.0 max=5/28 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
  ...
  └ 14:04 kv    n=233k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.2 max=6/40 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
@@ -678,19 +683,18 @@ Sub-windows are always collected, so the breakdown covers the interval in which 
 |---|---|---|
 | `mode` | `LOG` | `LOG`: collect, log, and deliver to the application.  `COLLECT_ONLY`: collect and deliver to the application, but do not log.  `DISABLED`: do not collect. |
 | `interval` | 5m | Minimum 10s, to prevent excessive logging.  Lower values raise an `InvalidArgumentException`. |
-| `subWindows` | 5 | Number of sub-windows per interval, for the breakdown.  0 or 1 disables the breakdown. |
-| `breakdownOnOperationErrors` | 1 | Failed operations, excluding timeouts and expected errors. <=0 disables this trigger. |
-| `breakdownOnOperationTimeouts` | 10 | Timed out operations (`UnambiguousTimeout` or `AmbiguousTimeout`).  <=0 disables this trigger. |
-| `breakdownOnUnexpectedDisconnects` | 1 | Unexpected disconnects, as defined in [KV connections](#kv-connections). <=0 disables this trigger. |
-| `breakdownOnAvgProcessCpuPercent` | 90 | Mean process CPU over the interval, as a percentage of all available cores.  The mean rather than the peak, so brief spikes do not trigger it. <=0 disables this trigger. |
+| `subWindows` | 5 | Number of sub-windows per interval, for the breakdown.  Each sub-window is `interval / subWindows` long.  0 or 1 disables the breakdown. |
+| `breakdownOnOperationErrors` | 1 | Failed operations, excluding timeouts and expected errors.  0 disables this trigger. |
+| `breakdownOnOperationTimeouts` | 10 | Timed out operations (`UnambiguousTimeout` or `AmbiguousTimeout`).  0 disables this trigger. |
+| `breakdownOnUnexpectedDisconnects` | 1 | Unexpected disconnects, as defined in [KV connections](#kv-connections).  0 disables this trigger. |
+| `breakdownOnAvgProcessCpuPercent` | 90 | Mean process CPU over the interval, as a percentage of all available cores.  The mean rather than the peak, so brief spikes do not trigger it.  0 disables this trigger. |
+
+Breakdown thresholds are evaluated over the whole interval, and are met when the value is ≥ the threshold.
 
 A value of < 0 for any numerical value raises an `InvalidArgumentException`.
 
 Additionally, SDKs are free to expose platform-specific breakdown triggers, such as `breakdownOnGcPause` and `breakdownOnHeapAfterGcPercent` (heap in use after the most recent GC, as a percentage of max heap) in JVM.  
 Triggering on excess internal network queues, or particular errors from network libraries, are also sensible to consider.
-
-couchbase2:// is out of scope of this initial RFC, but for each trigger, do consider if the SDK will be able to support it on that protocol in future.  
-If not, if the user tries to set it along with couchbase2:// then throw a `FeatureNotAvailableException`.
 
 ### Delivery to the application
 
