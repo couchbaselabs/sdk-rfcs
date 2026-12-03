@@ -73,6 +73,8 @@ Example:
 INFO SDK started: couchbase-java-client 3.9.2 (git 1a2b3c4), Linux 6.8 amd64, OpenJDK 21.0.5, 8 CPUs, instance 00000F0C1A2B3C4D, couchbases://cb.example.com, config {"timeoutConfig":{"kvMs":2500,...},"securityConfig":{"tlsEnabled":true,"trustSource":"platform",...},"ioConfig":{"networkResolution":"auto",...},...}
 ```
 
+It has been raised that this useful info can age out of logs and not be included, so optionally, SDKs can choose to periodically relog at INFO (though without the "started" part, of course).
+
 ### Multiple Cluster objects
 
 Applications are expected to create one Cluster object and reuse it.
