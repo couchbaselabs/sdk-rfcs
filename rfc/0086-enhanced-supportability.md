@@ -27,7 +27,9 @@ Out-of-scope:
 
 ## Log levels
 
-This RFC assumes that SDK logging is available at INFO by default, and is designed around that.
+This RFC assumes that the default configuration for users is to have SDK logging available at INFO and above, and is designed around that.
+DEBUG-level logging and below should be reserved for more niche or heavier diagnostics that we do not expect to be generally useful in support tickets.
+This RFC focuses on INFO and above.  What to include in additional DEBUG logging remains at the SDK's discretion.
 
 ## Warning that SDK logging is disabled 
 
@@ -187,7 +189,7 @@ The log line must contain:
 * The bucket, if any.
 * The attempt number, and how long the attempt took.
 * The stage the attempt reached: `tcp`, `tls`, `hello`, `auth` or `select_bucket`.  For SDKs that pipeline these, it would be appropriate to show the set that was successfully achieved vs the one(s) that failed.
-* The category, using the connection failure categories from the periodic stats: `ConnectTimeout`, `ConnectionRefused`, `TlsFailure`, `AuthenticationFailure` or `Other`.
+* The category, using the connection failure categories from the periodic stats: `ConnectTimeout`, `ConnectionRefused`, `TlsFailure`, `AuthenticationFailure`, `BucketNotAccessible` or `Other`.
 * The underlying error.
 
 It may contain why the connection was being made, as for connected.
@@ -196,7 +198,7 @@ It may optionally contain when the next attempt will be made, and whether the no
 The line is logged at WARN, or INFO if the node is no longer in the current topology.
 The one exception is select bucket failing with KV status `NOT_FOUND` (0x01), which may be logged at DEBUG.
 The node does not have the bucket, which is expected for a node that does not run the KV service, such as a seed node in a cluster using multi-dimensional scaling.
-A bucket that genuinely does not exist, or that the user has no access to, returns `NO_ACCESS` (0x24) instead, and is logged at WARN as normal.
+A bucket that genuinely does not exist, or that the user has no access to, returns `NO_ACCESS` (0x24) instead, and is logged at WARN as normal, with category `BucketNotAccessible`.
 Every other connect failure follows the levels above.
 
 #### Unexpected disconnects and closes
@@ -247,7 +249,7 @@ The connection ID only applies where the service has one.
 INFO Connected to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, attempt 1 in 38ms (node added in revision 1.4520)
 WARN Failed to connect to KV 10.0.0.14:11207 (TLS) for bucket [travel-sample], attempt 3 after 2500ms, at stage tcp: ConnectionRefused (Connection refused); retrying in 500ms
 INFO Failed to connect to KV 10.0.0.15:11207 (TLS) for bucket [travel-sample], attempt 2 after 10000ms, at stage tcp: ConnectTimeout (connect timed out); node is no longer in the topology
-WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (server returned AUTH_ERROR)
+WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (user [app-user] using PLAIN: AUTH_ERROR (0x20), server ref 3b1f8e2a-6c4d-4b7e-9a51-2f0c7d8e6a14)
 WARN KV connection to 10.0.0.14:11207 for bucket [travel-sample], local 10.0.1.5:53140, id 00000F0C1A2B3C4D/000000000000A4F7, disconnected unexpectedly after 54m18s: Connection reset by peer; reconnecting
 INFO KV connection to 10.0.0.16:11207 for bucket [travel-sample], local 10.0.1.5:53151, id 00000F0C1A2B3C4D/000000000000A4F9, disconnected unexpectedly after 3h02m: closed by server; node is no longer in the topology
 INFO Closed KV connection to 10.0.0.17:11207 for bucket [travel-sample], local 10.0.1.5:53160, id 00000F0C1A2B3C4D/000000000000A4FB, after 3h02m: node removed in revision 1.4581
@@ -318,6 +320,99 @@ WARN DNS SRV re-resolution for cb.example.com (_couchbases._tcp.cb.example.com):
 INFO DNS SRV re-resolution for cb.example.com (_couchbases._tcp.cb.example.com) found 3 records in 9ms, which differ from the current seed nodes: node4.example.com:11207, node5.example.com:11207, node6.example.com:11207
 ```
 
+### Authentication failures
+
+Key design considerations:
+
+* Failing to authenticate is always a real problem, so it is a warning.
+* It is not an error, as it can be transient: for example during a password rotation, an outage of an external authentication service such as LDAP, or a new user not yet being known to every node.
+* The server is deliberately vague about some failures, so that clients cannot probe for users or buckets.  The logs must not claim more than the server said.
+* Credentials must not be leaked into logs.  Log redaction is not enough.
+
+An authentication failure is the server rejecting the credentials the SDK presented:
+
+| Case | Server response |
+|---|---|
+| KV authentication | SASL `AUTH_ERROR` (0x20) |
+| KV reauthentication (e.g. a JWT refresh on a connected connection) | As for KV authentication |
+
+The following are not authentication failures, and are not logged by this event:
+
+* Select bucket failing with `NO_ACCESS` (0x24).  The credentials were accepted, and the bucket either does not exist or the user has no access to it (the server intentionally doesn't separate).  This is a [KV connections](#kv-connections) connect failure with category `BucketNotAccessible`.
+* An authenticated user lacking a permission for a particular request (e.g. HTTP 403, or a query error for insufficient privileges).  These are per-request and caused by the application, so they are reported through the operation's error.
+
+There are several causes of certificate failures:
+
+* The SDK does not trust the server's certificate (the most typical case): an incorrect CA, a self-signed or expired certificate, a mismatched hostname, etc.
+  * This is performed SDK side, though often by a network library or the platform, so the SDK does not always have detailed information on the failure.
+* The server rejects the SDK's client certificate (mTLS).
+  * The server returns a TLS alert with a reason code such as `bad_certificate`, `unknown_ca`, or `certificate_expired`.  In TLS 1.3 the alert arrives later, at HELLO stage.
+  * Again the network library may or may not surface this in a way that's programmatically accessible.
+* Pre-connection problems: an incorrect passphrase, a missing key, a key that doesn't match the certificate, etc.
+  * All on the SDK or application side, found when the SDK loads the certificate, before any connection is made.
+
+It is very important this information be available to the user, as certificate problems are a very common failure cause, but this RFC cannot be overly prescriptive on it.
+The SDK needs to WARN about the certificate problem, as best as it can, using the information that is surfaced to it by the library/platform.
+The first two are logged on the [KV connections](#kv-connections) connect failed line (stage `tls`, or `hello` for a late TLS 1.3 alert), and should include the reason.  
+The third is logged when the SDK loads the certificate.
+
+#### Relation to KV connections
+
+Ideally each authentication failure is logged as a single line, to avoid repeating the same detail:
+
+* KV authentication: the [KV connections](#kv-connections) connect failed line, at stage `auth` with category `AuthenticationFailure`.
+* KV reauthentication: the [KV connections](#kv-connections) unexpected disconnect line for the connection it closes, which gives the authentication failure as its reason.
+* HTTP services: not logged.  Each failed request would log a line, which could be very frequent, and the failure already reaches the application through the operation's error, and is counted in the periodic stats.
+
+Whichever line it is must also contain the facts below.
+
+#### Log line
+
+The line must contain:
+
+* The node, and the service.
+* The identity: the username, subject to the SDK's usual log redaction for user data.  Where there is no username, the kind of credential instead, e.g. `JWT` or `client certificate`.
+* The authentication mechanism, e.g. `PLAIN`, `SCRAM-SHA512` or `OAUTHBEARER`.
+* Whether TLS is used.
+* For KV: the connection ID sent in HELLO, and whether this was the initial authentication or a reauthentication.
+* The server's response: the status name and code.
+* The server's error context, where it sent one: for KV, the `ref` and `context` from the error JSON, as the `ref` matches the server's logs.
+
+It may optionally contain:
+
+* The mechanisms the server offered.
+* The bucket, if any.
+* For a JWT, its expiry time.  Other claims should not be logged, as they may identify a person.
+
+The node is subject to the SDK's usual log redaction for system-level data.
+
+Logging an authentication failure must never fail or affect the handling of the failure.
+
+#### Credentials never logged
+
+At any log level, including TRACE and any protocol-level logging, the SDK must never log:
+
+* Passwords.
+* Tokens, including JWTs, whole or in part.
+* SASL payloads, in either direction.
+* HTTP `Authorization` headers.
+* Raw packets or buffers from the authentication exchange.
+* Private keys, or their passphrases.
+
+This is an exception to this RFC's focus on INFO and above, as logs at any level may end up in a support ticket.
+
+#### Credentials sent without TLS
+
+If the SDK is configured to send a password using SASL `PLAIN` on a connection without TLS, it logs a WARN, once, as the password is sent in clear text.
+
+#### Examples
+
+```
+WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (user [app-user] using PLAIN: AUTH_ERROR (0x20), server ref 3b1f8e2a-6c4d-4b7e-9a51-2f0c7d8e6a14)
+WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, disconnected unexpectedly after 59m02s: reauthentication failed for JWT (expires 2026-12-03T10:00:00Z) using OAUTHBEARER: AUTH_ERROR (0x20), server ref 51c2d3e4-7f8a-4b9c-8d0e-1a2b3c4d5e6f
+WARN Credentials for user [app-user] are being sent to 10.0.0.12:11210 using SASL PLAIN without TLS, so the password is sent in clear text
+```
+
 ## Periodic stats
 
 The SDK collects a compact summary of its operations, connections, internal pressure and process resources, and logs it at INFO once per interval.
@@ -372,6 +467,7 @@ For consistency across SDKs, names come from the existing RFCs wherever possible
   * `ConnectionRefused`: the server actively refused the connection.
   * `TlsFailure`: the TLS handshake failed.
   * `AuthenticationFailure`: authentication failed (the RFC 0058 name).
+  * `BucketNotAccessible`: select bucket failed with `NO_ACCESS`, as the bucket does not exist or the user has no access to it.
   * `Other`: anything else.
 
 Errors only include real failures.  Particularly useful to capture are: timeouts, cancellations (including the SDK cancelling in-flight ops when a connection drops), service/node/endpoint unavailable, authentication failures, and internal errors.
