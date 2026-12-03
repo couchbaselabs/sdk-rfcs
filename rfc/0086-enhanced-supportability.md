@@ -170,6 +170,7 @@ The log line must contain:
 * The bucket, if any (subject to the SDK's usual log redaction for user data).  Skipped for GCCCP.
 * The connection ID the SDK sent to the server in HELLO, so the connection can be matched with the server's logs.
 * The attempt number, and how long the attempt took.
+* If TLS is used: the TLS protocol version and cipher suite, where the SDK can get them from its TLS library.
 
 It may contain why the connection was made, where the SDK knows it: for example initial bootstrap, a node added in a given config revision, or reconnecting after an unexpected disconnect.
 This shows how the SDK reacted to a new config.
@@ -246,7 +247,7 @@ The connection ID only applies where the service has one.
 #### Examples
 
 ```
-INFO Connected to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, attempt 1 in 38ms (node added in revision 1.4520)
+INFO Connected to KV 10.0.0.12:11207 (TLSv1.3, TLS_AES_256_GCM_SHA384) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, attempt 1 in 38ms (node added in revision 1.4520)
 WARN Failed to connect to KV 10.0.0.14:11207 (TLS) for bucket [travel-sample], attempt 3 after 2500ms, at stage tcp: ConnectionRefused (Connection refused); retrying in 500ms
 INFO Failed to connect to KV 10.0.0.15:11207 (TLS) for bucket [travel-sample], attempt 2 after 10000ms, at stage tcp: ConnectTimeout (connect timed out); node is no longer in the topology
 WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (user [app-user] using PLAIN: AUTH_ERROR (0x20), server ref 3b1f8e2a-6c4d-4b7e-9a51-2f0c7d8e6a14)
