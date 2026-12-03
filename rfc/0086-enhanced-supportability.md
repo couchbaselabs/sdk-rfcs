@@ -96,6 +96,25 @@ Example:
 WARN 2 SDK Cluster objects are now open at once, above the warning limit of 1.  This may be a resource leak: reuse a single Cluster object, and disconnect each one when it is no longer needed.  If this many is intended, raise the limit with Cluster.maxAllowedInstances(int).
 ```
 
+### Risky security config
+
+When the application creates a cluster object, the SDK logs a WARN for each of these in its configuration:
+
+* Server certificate verification is disabled.
+* Hostname verification is disabled.
+* The connection string uses a Capella hostname (ending `.cloud.couchbase.com`), but TLS is not enabled.  Capella requires TLS, so connecting will fail.  (Nb this only applies to SDKs that have an explicit option to disable TLS).
+
+The log line must contain what was detected, and the setting that causes it.
+
+See also [Credentials sent without TLS](#credentials-sent-without-tls).
+
+Examples:
+
+```
+WARN Server certificate verification is disabled (security.trustManagerFactory=InsecureTrustManagerFactory), so the SDK cannot detect a man-in-the-middle.  Use this for testing only.
+WARN The connection string uses a Capella hostname, but TLS is not enabled.  Capella requires TLS, so connecting will fail.  Use couchbases:// to enable TLS.
+```
+
 ### Topology changes
 
 Configs are logged as early as possible on receipt: as soon as the SDK has parsed a config and established that it is newer than the latest config it has received, and before acting on it.
