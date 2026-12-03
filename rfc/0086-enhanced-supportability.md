@@ -46,6 +46,11 @@ We will not aim to determine if the user has explicitly disabled SDK logging fro
 
 The goal is more to help users know that SDK logging exists, and ideally, guide them towards enabling it.
 
+Sample log (from Go):
+```
+gocb: SDK logging is not enabled. Couchbase Support can diagnose issues more easily with SDK logs. Enable logging by calling gocb.SetLogger before gocb.Connect, e.g. gocb.SetLogger(gocb.DefaultStdioLogger()). See https://docs.couchbase.com/go-sdk/current/howtos/collecting-information-and-logging.html
+```
+
 ## Key events
 
 These are the events that every SDK logs, so that the same situation produces equivalent information regardless of SDK.
@@ -151,7 +156,7 @@ Optional: If the change is not meaningful it is logged at DEBUG.  (Left optional
 
 The log line must contain:
 
-* Which config it is: cluster-level, or the bucket name (subject to the SDK's usual log redaction for user data).
+* Which config it is: cluster-level, or the bucket name (subject to the SDK's usual log redaction for metadata).
 * The previous and new revisions, as `epoch.rev`.
 * The changed categories.
 * The full config, as raw JSON as received from the server, subject to the SDK's usual log redaction for system-level data.
@@ -237,7 +242,7 @@ The log line must contain:
 
 * The remote address, and whether TLS is used.
 * The local address.
-* The bucket, if any (subject to the SDK's usual log redaction for user data).  Skipped for GCCCP.
+* The bucket, if any (subject to the SDK's usual log redaction for metadata).  Skipped for GCCCP.
 * The connection ID the SDK sent to the server in HELLO, so the connection can be matched with the server's logs.
 * The attempt number, and how long the attempt took.
 * If TLS is used: the TLS protocol version and cipher suite, where the SDK can get them from its TLS library.
