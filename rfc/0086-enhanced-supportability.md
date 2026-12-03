@@ -61,6 +61,7 @@ The log line should contain (with leeway based on what is readily obtainable on 
 * An identifier for this SDK instance, matching the one in the periodic stats header and, where the SDK includes one, in the HELLO connection ID.
 * The connection string, subject to the SDK's usual log redaction for system-level data.
 * Every setting, with the value in effect, including defaults.  For example timeouts, security and certificate configuration, network, compression, app telemetry and periodic stats settings.
+* The number of cluster objects currently open in the process, where the SDK can count them.
 
 Credentials are never included, per [Credentials never logged](#credentials-never-logged).
 
@@ -70,6 +71,27 @@ Example:
 
 ```
 INFO SDK started: couchbase-java-client 3.9.2 (git 1a2b3c4), Linux 6.8 amd64, OpenJDK 21.0.5, 8 CPUs, instance 00000F0C1A2B3C4D, couchbases://cb.example.com, config {"timeoutConfig":{"kvMs":2500,...},"securityConfig":{"tlsEnabled":true,"trustSource":"platform",...},"ioConfig":{"networkResolution":"auto",...},...}
+```
+
+### Multiple Cluster objects
+
+Applications are expected to create one Cluster object and reuse it.
+Creating many, especially without closing them, can be a common cause of resource leaks and poor performance, and is hard to spot from the outside.
+
+Where the SDK can count the cluster objects open at once in the process, it logs a WARN each time creating one takes the count over a limit.
+The default limit is 1, so a second open cluster object logs a WARN.
+SDKs may offer a setting to raise the limit.
+
+The log line must contain:
+
+* The number of cluster objects currently open, and the limit.
+* Advice: reuse a single cluster object, and close each one when it is no longer needed.
+* How to raise the limit, if the SDK offers a setting.
+
+Example:
+
+```
+WARN 2 SDK Cluster objects are now open at once, above the warning limit of 1.  This may be a resource leak: reuse a single Cluster object, and disconnect each one when it is no longer needed.  If this many is intended, raise the limit with Cluster.maxAllowedInstances(int).
 ```
 
 ### Topology changes
