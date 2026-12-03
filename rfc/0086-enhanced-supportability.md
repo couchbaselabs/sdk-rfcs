@@ -49,6 +49,29 @@ These are the events that every SDK logs, so that the same situation produces eq
 Each event is defined by what happened, the level it is logged at, and the facts the log line must contain.
 The wording and layout are up to each SDK.  The examples are a suggested style only.
 
+### SDK startup
+
+Each time the application creates a cluster object, the SDK logs a line at INFO describing itself and its configuration.
+This is often the first thing needed when triaging, and saves asking the user for it.
+
+The log line should contain (with leeway based on what is readily obtainable on the platform):
+
+* The SDK name and version, and the build or git hash where the SDK knows it.
+* The platform: the OS, the language runtime and its version, and the number of CPUs.
+* An identifier for this SDK instance, matching the one in the periodic stats header and, where the SDK includes one, in the HELLO connection ID.
+* The connection string, subject to the SDK's usual log redaction for system-level data.
+* Every setting, with the value in effect, including defaults.  For example timeouts, security and certificate configuration, network, compression, app telemetry and periodic stats settings.
+
+Credentials are never included, per [Credentials never logged](#credentials-never-logged).
+
+The format is up to the SDK: for example a JSON object, or `key=value` pairs.
+
+Example:
+
+```
+INFO SDK started: couchbase-java-client 3.9.2 (git 1a2b3c4), Linux 6.8 amd64, OpenJDK 21.0.5, 8 CPUs, instance 00000F0C1A2B3C4D, couchbases://cb.example.com, config {"timeoutConfig":{"kvMs":2500,...},"securityConfig":{"tlsEnabled":true,"trustSource":"platform",...},"ioConfig":{"networkResolution":"auto",...},...}
+```
+
 ### Topology changes
 
 Configs are logged as early as possible on receipt: as soon as the SDK has parsed a config and established that it is newer than the latest config it has received, and before acting on it.
