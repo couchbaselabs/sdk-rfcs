@@ -442,6 +442,31 @@ INFO Using the cluster's "default" addresses to connect (network=auto): no seed 
 WARN Using the cluster's "custom1" addresses to connect (network=custom1): no addresses named "custom1" are in the config.  Available: "default", "external"
 ```
 
+### App telemetry
+
+This applies to SDKs that implement [RFC 0084](0084-app-service-level-telemetry.md) app telemetry.
+The SDK keeps a WebSocket connection to a telemetry endpoint, and the server requests reports over it.
+Whether that connection is up shows whether app telemetry is active.
+
+All lines are logged at INFO, as app telemetry does not affect the application's operations.
+
+| Event | Line must contain |
+|---|---|
+| App telemetry is off | Why: disabled by the user, or no endpoint advertised by the cluster.  Logged once, when the SDK first knows (e.g. at startup if disabled by user, or on the first config). |
+| Connected | The endpoint, and whether it came from the cluster config or the user's `app_telemetry_endpoint` setting. |
+| Connect failed | The endpoint, the underlying error, and when the next attempt will be made. |
+| Disconnected | The endpoint, how long the connection was up, and the reason. |
+
+The endpoint is subject to the SDK's usual log redaction for system-level data.
+
+Examples:
+
+```
+INFO App telemetry is off: the cluster does not advertise a telemetry endpoint
+INFO Connected to app telemetry endpoint ws://10.0.0.12:8091/_appTelemetry (from cluster config)
+INFO Disconnected from app telemetry endpoint ws://10.0.0.12:8091/_appTelemetry after 3h02m: closed by server; reconnecting in 100ms
+```
+
 ## Periodic stats
 
 The SDK collects a compact summary of its operations, connections, internal pressure and process resources, and logs it at INFO once per interval.
