@@ -413,6 +413,34 @@ WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10
 WARN Credentials for user [app-user] are being sent to 10.0.0.12:11210 using SASL PLAIN without TLS, so the password is sent in clear text
 ```
 
+### Network type selection
+
+The SDK selects which network to use, either the default addresses or one of the alternate addresses in the config, based on the user's `network` setting.
+
+The selection is logged at INFO each time the SDK makes it: once for the cluster, or once per bucket for SDKs that select per bucket.
+It is logged whatever network is selected, including the default network.
+It is not logged again for later configs, unless the SDK makes the selection again.
+
+The log line must contain:
+
+* Which addresses the SDK uses to connect: the name of the network selected.
+* The user's `network` setting: `auto`, or the network name given.
+* The reason:
+  * Matched: a seed node matched an address in the selected network.
+  * Fallback: `auto` was set and no seed node matched, so the SDK selected a network by its fallback rule.
+  * Explicit: the user gave the network name.
+* The networks available in the config (e.g. `default` and `external`).
+
+If the user gave a network name that is not in the config, the line is logged at WARN instead and includes a mention of this.
+
+Examples:
+
+```
+INFO Using the cluster's "external" addresses to connect (network=auto): a seed node matched one of them.  Available: "default", "external"
+INFO Using the cluster's "default" addresses to connect (network=auto): no seed node matched any address, so using the default.  Available: "default", "external"
+WARN Using the cluster's "custom1" addresses to connect (network=custom1): no addresses named "custom1" are in the config.  Available: "default", "external"
+```
+
 ## Periodic stats
 
 The SDK collects a compact summary of its operations, connections, internal pressure and process resources, and logs it at INFO once per interval.
