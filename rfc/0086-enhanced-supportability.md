@@ -472,12 +472,35 @@ This is an exception to this RFC's focus on INFO and above, as logs at any level
 
 If the SDK is configured to send a password using SASL `PLAIN` on a connection without TLS, it logs a WARN, once, as the password is sent in clear text.
 
+#### Credential updates
+
+When the application updates the credentials of a running SDK (e.g. a new password, or a refreshed JWT), the SDK logs a single INFO line for the update, rather than one per connection.
+This can happen frequently with short-lived JWTs, but at most once per update, so it is not spam.
+
+The line must contain:
+
+* The identity, as in the [log line](#log-line) above.
+* For a JWT, its expiry time.
+
+The credential itself is, of course, not logged.
+Each connection's reauthentication is not logged above DEBUG if it succeeds.
+A failure is logged as described above.
+
+#### Stale credentials
+
+The server responds `AUTH_STALE` (0x1f) on a connection whose credentials are no longer valid, for example because a JWT has expired or the password was changed.
+The connection then closes, which is an [unexpected disconnect](#unexpected-disconnects-and-closes).
+That line names `AUTH_STALE` as the reason, and, for a JWT, includes its expiry time.
+Note that AUTH_STALE is undesirable: users are expected to refresh their JWT before this point, to avoid disruption in traffic.  So it is a WARN.
+
 #### Examples
 
 ```
 WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (user [app-user] using PLAIN: AUTH_ERROR (0x20), server ref 3b1f8e2a-6c4d-4b7e-9a51-2f0c7d8e6a14)
 WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, disconnected unexpectedly after 59m02s: reauthentication failed for JWT (expires 2026-12-03T10:00:00Z) using OAUTHBEARER: AUTH_ERROR (0x20), server ref 51c2d3e4-7f8a-4b9c-8d0e-1a2b3c4d5e6f
 WARN Credentials for user [app-user] are being sent to 10.0.0.12:11210 using SASL PLAIN without TLS, so the password is sent in clear text
+INFO Credentials updated: JWT (expires 2026-12-03T11:00:00Z); connections will reauthenticate
+WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, disconnected unexpectedly after 1h00m04s: AUTH_STALE (0x1f), credentials are no longer valid (JWT expired 2026-12-03T10:00:00Z)
 ```
 
 ### Network type selection
