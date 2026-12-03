@@ -25,6 +25,10 @@ Out-of-scope:
 * This RFC applies to the operational SDKs only.
 * couchbase2:// is not covered here.
 
+Related:
+
+* The threshold logging and orphan reporting in [RFC 0067](0067-extended-sdk-observability-rto-v2.md) complement this RFC, for slow and timed out requests, and should stay enabled by default.
+
 ## Log levels
 
 This RFC assumes that the default configuration for users is to have SDK logging available at INFO and above, and is designed around that.
@@ -101,7 +105,7 @@ WARN 2 SDK Cluster objects are now open at once, above the warning limit of 1.  
 When the application creates a cluster object, the SDK logs a WARN for each of these in its configuration:
 
 * Server certificate verification is disabled.
-* Hostname verification is disabled.
+* Hostname verification is disabled, where the SDK has a separate setting for it.
 * The connection string uses a Capella hostname (ending `.cloud.couchbase.com`), but TLS is not enabled.  Capella requires TLS, so connecting will fail.  (Nb this only applies to SDKs that have an explicit option to disable TLS).
 
 The log line must contain what was detected, and the setting that causes it.
@@ -455,6 +459,12 @@ The node is subject to the SDK's usual log redaction for system-level data.
 
 Logging an authentication failure must never fail or affect the handling of the failure.
 
+Examples:
+```
+WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (user [app-user] using PLAIN: AUTH_ERROR (0x20), server ref 3b1f8e2a-6c4d-4b7e-9a51-2f0c7d8e6a14)
+WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, disconnected unexpectedly after 59m02s: reauthentication failed for JWT (expires 2026-12-03T10:00:00Z) using OAUTHBEARER: AUTH_ERROR (0x20), server ref 51c2d3e4-7f8a-4b9c-8d0e-1a2b3c4d5e6f
+```
+
 #### Credentials never logged
 
 At any log level, including TRACE and any protocol-level logging, the SDK must never log:
@@ -472,6 +482,11 @@ This is an exception to this RFC's focus on INFO and above, as logs at any level
 
 If the SDK is configured to send a password using SASL `PLAIN` on a connection without TLS, it logs a WARN, once, as the password is sent in clear text.
 
+Example:
+```
+WARN Credentials for user [app-user] are being sent to 10.0.0.12:11210 using SASL PLAIN without TLS, so the password is sent in clear text
+```
+
 #### Credential updates
 
 When the application updates the credentials of a running SDK (e.g. a new password, or a refreshed JWT), the SDK logs a single INFO line for the update, rather than one per connection.
@@ -486,21 +501,9 @@ The credential itself is, of course, not logged.
 Each connection's reauthentication is not logged above DEBUG if it succeeds.
 A failure is logged as described above.
 
-#### Stale credentials
-
-The server responds `AUTH_STALE` (0x1f) on a connection whose credentials are no longer valid, for example because a JWT has expired or the password was changed.
-The connection then closes, which is an [unexpected disconnect](#unexpected-disconnects-and-closes).
-That line names `AUTH_STALE` as the reason, and, for a JWT, includes its expiry time.
-Note that AUTH_STALE is undesirable: users are expected to refresh their JWT before this point, to avoid disruption in traffic.  So it is a WARN.
-
-#### Examples
-
+Example:
 ```
-WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (user [app-user] using PLAIN: AUTH_ERROR (0x20), server ref 3b1f8e2a-6c4d-4b7e-9a51-2f0c7d8e6a14)
-WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, disconnected unexpectedly after 59m02s: reauthentication failed for JWT (expires 2026-12-03T10:00:00Z) using OAUTHBEARER: AUTH_ERROR (0x20), server ref 51c2d3e4-7f8a-4b9c-8d0e-1a2b3c4d5e6f
-WARN Credentials for user [app-user] are being sent to 10.0.0.12:11210 using SASL PLAIN without TLS, so the password is sent in clear text
-INFO Credentials updated: JWT (expires 2026-12-03T11:00:00Z); connections will reauthenticate
-WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, disconnected unexpectedly after 1h00m04s: AUTH_STALE (0x1f), credentials are no longer valid (JWT expired 2026-12-03T10:00:00Z)
+INFO Credentials updated: JWT (expires 2026-12-03T11:00:00Z)
 ```
 
 ### Network type selection
@@ -537,14 +540,12 @@ This applies to SDKs that implement [RFC 0084](0084-app-service-level-telemetry.
 The SDK keeps a WebSocket connection to a telemetry endpoint, and the server requests reports over it.
 Whether that connection is up shows whether app telemetry is active.
 
-All lines are logged at INFO, as app telemetry does not affect the application's operations.
-
-| Event | Line must contain |
-|---|---|
-| App telemetry is off | Why: disabled by the user, or no endpoint advertised by the cluster.  Logged once, when the SDK first knows (e.g. at startup if disabled by user, or on the first config). |
-| Connected | The endpoint, and whether it came from the cluster config or the user's `app_telemetry_endpoint` setting. |
-| Connect failed | The endpoint, the underlying error, and when the next attempt will be made. |
-| Disconnected | The endpoint, how long the connection was up, and the reason. |
+| Event | Level | Line must contain |
+|---|---|---|
+| App telemetry is off | INFO | Why: disabled by the user, or no endpoint advertised by the cluster.  Logged once, when the SDK first knows (e.g. at startup if disabled by user, or on the first config). |
+| Connected | INFO | The endpoint, and whether it came from the cluster config or the user's `app_telemetry_endpoint` setting. |
+| Connect failed | WARN | The endpoint, the underlying error, and when the next attempt will be made. |
+| Disconnected | INFO | The endpoint, how long the connection was up, and the reason. |
 
 The endpoint is subject to the SDK's usual log redaction for system-level data.
 
@@ -554,6 +555,7 @@ Examples:
 INFO App telemetry is off: the cluster does not advertise a telemetry endpoint
 INFO Connected to app telemetry endpoint ws://10.0.0.12:8091/_appTelemetry (from cluster config)
 INFO Disconnected from app telemetry endpoint ws://10.0.0.12:8091/_appTelemetry after 3h02m: closed by server; reconnecting in 100ms
+WARN Failed to connect to app telemetry endpoint ws://10.0.0.13:8091/_appTelemetry: Connection refused; retrying in 200ms
 ```
 
 ## Periodic stats
