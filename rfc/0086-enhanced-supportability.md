@@ -220,7 +220,8 @@ Each connection attempt ends in one of these outcomes:
 
 Throughout, connected means ready for operations, not TCP connected.
 A failure at any stage before that, including authentication, is a connect failure.
-Every attempt counts towards `connect attempts`.
+An attempt the SDK abandons because it has decided to close the connection (e.g. at shutdown) is neither, and is not counted.
+(This also spares the SDKs tracking connection attempts: they only need to track connection success or failure.)
 
 A connected connection later ends in one of these ways:
 
@@ -589,8 +590,8 @@ One line per service that had any activity (operations or connection activity) i
 Each line always has the same fields (except `retry`, which is omitted if there were no retries), so they are easy to grep and compare:
 
 ```
-kv    n=1.2M err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.1 max=6/31@14:03:12 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
-query n=8.1k err=0 ms p50=12 p99=95 max=410@14:01:40 · connect attempts=12 ok=12 fail=0 · disconnect unexpected=0 closed=12(idle=12)
+kv    n=1.2M err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.1 max=6/31@14:03:12 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0
+query n=8.1k err=0 ms p50=12 p99=95 max=410@14:01:40 · connect ok=12 fail=0 · disconnect unexpected=0 closed=12(idle=12)
 net   inflight max=1.1k(retry_wait=0 io_queued=2) · out_buf max=48KB · sched_lag max=1ms
 sys   cpu proc avg=22% max=41% host avg=35% max=60% · heap avg=1.1GB max=1.6GB/2GB after_gc=0.9GB · rss max=2.3GB/3GB · gc n=31 total=420ms max=38ms@14:02:55
 ```
@@ -600,15 +601,15 @@ The fields capture stats over the last window (5 minutes by default):
 * Service lines are labelled with the service identifiers from [RFC 0067](0067-extended-sdk-observability-rto-v2.md): `kv`, `query`, `search`, `analytics`, `views`, `management`, `eventing`.  While this sounds excessive, in many cases we will only see zero or one HTTP lines.
   Each has: op count; errors, split by error name when non-zero; latency p50/p99/max, with the time the max was first reached.
   KV shows server-reported duration alongside application-observed latency (`srv/app`).
-  `connect`: connection attempts, successes (ready for operations), and failures (split by category when non-zero).  `disconnect`: unexpected disconnects, and planned closes (with idle closes for HTTP services, whose connections are much more transient than KV's).  Both as defined in [KV connections](#kv-connections).
+  `connect`: connection successes (ready for operations), and failures (split by category when non-zero).  `disconnect`: unexpected disconnects, and planned closes (with idle closes for HTTP services, whose connections are much more transient than KV's).  Both as defined in [KV connections](#kv-connections).
 * `net`: the most SDK-specific line.  The aim here is to show useful internals.  The sample line here shows retries by retry reason (non-zero only); peak in-flight ops, and how many of those were waiting on a retry backoff or queued for an IO thread; peak bytes buffered for writing across all connections; and `sched_lag`, how far past their due time the SDK's own scheduled tasks ran.  A large `sched_lag` points to the process being starved, e.g. by GC pauses or application code blocking SDK threads.
 * `sys`: process and host CPU, as a percentage of all available cores (so 100% means every core fully busy); heap; resident memory (with container limit where available).  And a platform-specific GC.
 
 When non-zero, the categories look like this:
 
 ```
-kv    n=1.1M err=6(UnambiguousTimeout=3 AmbiguousTimeout=1 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect attempts=4 ok=1 fail=3(ConnectTimeout=2 ConnectionRefused=1) · disconnect unexpected=1 closed=0
-query n=8.0k err=1(InternalServerFailure=1) ms p50=12 p99=96 max=2010@14:03:12 · connect attempts=12 ok=12 fail=0 · disconnect unexpected=0 closed=12(idle=12)
+kv    n=1.1M err=6(UnambiguousTimeout=3 AmbiguousTimeout=1 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect ok=1 fail=3(ConnectTimeout=2 ConnectionRefused=1) · disconnect unexpected=1 closed=0
+query n=8.0k err=1(InternalServerFailure=1) ms p50=12 p99=96 max=2010@14:03:12 · connect ok=12 fail=0 · disconnect unexpected=0 closed=12(idle=12)
 net   retry KV_NOT_MY_VBUCKET=120 SOCKET_CLOSED_WHILE_IN_FLIGHT=35 · inflight max=4.2k(retry_wait=40 io_queued=3.1k) · out_buf max=1.2MB · sched_lag max=1.4s
 ```
 
@@ -658,10 +659,10 @@ The solution is breakdowns.
 If any breakdown threshold is met, the reasons are appended to the first line, and each line is followed by one line per sub-window, so the interval containing the problem can be seen at finer resolution:
 
 ```
-kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect attempts=1 ok=1 fail=0 · disconnect unexpected=1 closed=0 · issue detected: kv op_errors=2≥1, kv disconnects=1≥1, gc max=1.9s≥500ms
- └ 14:00 kv    n=240k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.0 max=5/28 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
+kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect ok=1 fail=0 · disconnect unexpected=1 closed=0 · issue detected: kv op_errors=2≥1, kv disconnects=1≥1, gc max=1.9s≥500ms
+ └ 14:00 kv    n=240k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.0 max=5/28 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0
  ...
- └ 14:04 kv    n=233k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.2 max=6/40 · connect attempts=0 ok=0 fail=0 · disconnect unexpected=0 closed=0
+ └ 14:04 kv    n=233k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.2 max=6/40 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0
 query ...
  └ 14:00 query ...
  ...
