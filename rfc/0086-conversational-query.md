@@ -3,9 +3,10 @@
 * RFC Name: Conversational Query
 * RFC ID: 86
 * Start Date: 2026-08-31
-* Owner: Anirudh Lakhotia, Jared Casey
-* Current Status: DRAFT
-* Revision: 3
+* Owner: Anirudh Lakhotia
+* Contributors: Jared Casey, Anirudh Lakhotia
+* Current Status: ACCEPTED
+* Revision: 1
 * Supporting Material: [sdk-design](https://github.com/couchbaselabs/sdk-design/tree/main/server-aligned/totoro/query-begin-chat)
 
 # Summary
@@ -488,30 +489,20 @@ Documentation should warn against storing secrets in Knowledge and explain the C
 
 # Changelog
 
-* Revision 3 - 2026-09-10 (by Anirudh Lakhotia)
-
-  * Reworked the draft to follow the SDK RFC structure and consolidated the proposed public API.
-  * Added feature detection.
-  * Consolidated model credential and option handling.
-  * Removed superseded background, requirements, questions, deployment prerequisites, and wire-example sections.
-
-* Revision 2 - 2026-09-02 (by Jared Casey)
-  * Expanded the original draft with chat lifecycle, credential types, and result handling.
-
-* Revision 1 - 2026-08-31 (by Jared Casey)
-  * Original draft.
+* Revision 1 - 2026-12-07 (by Anirudh Lakhotia, Jared Casey)
+  * Initial version.
 
 # Signoff
 
 | Language | Team Member | Signoff Date | Revision |
 |---|---|---|---|
-| .NET | | | |
-| C++ | | | |
+| .NET | Emilien Bevierre | 2026-12-07 | 1 |
+| C++ | Sergey Avseyev | 2026-11-24 | 1 |
 | Go | | | |
-| Java | | | |
-| Kotlin | | | |
+| Java | David Nault | 2026-12-03 | 1 |
+| Kotlin | David Nault | 2026-12-03 | 1 |
 | Node.js | | | |
-| PHP | | | |
+| PHP | Sergey Avseyev | 2026-11-24 | 1 |
 | Python | | | |
-| Ruby | | | |
-| Scala | | | |
+| Ruby | Sergey Avseyev | 2026-11-24 | 1 |
+| Scala | Graham Pople | 2026-12-07 | 1 |
