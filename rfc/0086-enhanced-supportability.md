@@ -328,6 +328,20 @@ Connections to the HTTP services (query, search and so on) use the same outcomes
 
 The connection ID only applies where the service has one.
 
+An HTTP connection is ready for operations once TCP handshake and TLS (if used) complete.  
+(With one noted exception for mTLS on TLS 1.3, below).
+
+Some SDKs use a platform HTTP client that opens, pools and closes connections internally, so the SDK only sees each request's outcome.
+Such an SDK may report connect failures from request errors it can identify as connect or TLS failures, and omit the attempt, connected and closed lines and their periodic stats counters, rather than requiring hooking into the HTTP client to observe connections.
+
+#### mTLS on TLS 1.3
+We need to take into account a tricky exception case when mTLS is being used with TLS 1.3.   
+Here the server checks the client certificate after the client considers the handshake complete, so a rejection arrives as a TLS alert after the handshake appears to be successful, and reaches the SDK only when the client next reads.  
+To make the SDK implementation simpler, this case is regarded as an unexpected disconnect on a successfully readied connection, giving the TLS alert as the reason where the SDK has it.  
+While not truly in the spirit of a ready connection, it is a practical compromise that is expected to be rare, as the cause is a persistent misconfiguration.
+
+This only applies to HTTP.  For KV, the SDK reads the HELLO response before the connection is ready, so this surfaces as a connect failure at stage `hello`.
+
 #### Examples
 
 ```
