@@ -54,6 +54,7 @@ The following index represents the RFC numbers in their natural order, but then 
 | 76    | [KV Subdoc Replica Reads](rfc/0076-subdoc-replica-reads.md)            | Charles D.   | ACCEPTED |
 | 81    | [Columnar API Streaming](rfc/0081-columnar-api-streaming.md)           | Dimitris & Matt W. | ACCEPTED |
 | 84    | [Application Service Level Telemetry](rfc/0084-app-service-level-telemetry.md) | Sergey | ACCEPTED |
+| 86    | [Conversational Query](rfc/0086-conversational-query.md)               | Anirudh L.   | ACCEPTED |
 
 ### Draft & Review RFCs
 
