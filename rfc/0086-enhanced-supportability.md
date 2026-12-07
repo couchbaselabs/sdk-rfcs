@@ -272,15 +272,17 @@ The log line must contain:
 * The bucket, if any (subject to the SDK's usual log redaction for metadata).
 * The attempt number, and how long the attempt took.
 * The stage the attempt reached: `tcp`, `tls`, `hello`, `auth` or `select_bucket` (fetching the error map counts as `hello`).  For SDKs that pipeline these, it would be appropriate to show the set that was successfully achieved vs the one(s) that failed.
-* The category, using the connection failure categories from the periodic stats: `ConnectTimeout`, `ConnectionRefused`, `TlsFailure`, `AuthenticationFailure`, `BucketNotAccessible` or `Other`.
+* The category, using the connection failure categories from the periodic stats: `ConnectTimeout` et al., defined later.
 * The underlying error.
 
 It may contain why the connection was being made, as for connected.
 It may optionally contain when the next attempt will be made, and whether the node is in the current topology.
 
 The line is logged at WARN, or INFO if the node is no longer in the current topology.
-The one exception is select bucket failing with KV status `NOT_FOUND` (0x01), which may be logged at DEBUG.
-The node does not have the bucket, which is expected for a node that does not run the KV service, such as a seed node in a cluster using multi-dimensional scaling.
+The one exception is select bucket failing with KV status `NOT_FOUND` (0x01), which may be logged at DEBUG, with category `BucketNotOnNode`.
+The node does not have the bucket.
+This is expected at bootstrap, when a seed node does not run the KV service (such as in a cluster using multi-dimensional scaling) or does not yet host the bucket.
+It is not expected once the SDK has a bucket config, as SDKs must not connect to nodes not hosting the bucket (see [Non-hosting nodes](#non-hosting-nodes)), so a steadily rising count indicates an SDK bug.
 A bucket that genuinely does not exist, or that the user has no access to, returns `NO_ACCESS` (0x24) instead, and is logged at WARN as normal, with category `BucketNotAccessible`.
 Every other connect failure follows the levels above.
 
@@ -623,6 +625,7 @@ For consistency across SDKs, names come from the existing RFCs wherever possible
   * `TlsFailure`: the TLS handshake failed.
   * `AuthenticationFailure`: authentication failed (the RFC 0058 name).
   * `BucketNotAccessible`: select bucket failed with `NO_ACCESS`, as the bucket does not exist or the user has no access to it.
+  * `BucketNotOnNode`: select bucket failed with `NOT_FOUND`, as the node does not host the bucket.
   * `Other`: anything else.
 
 Errors only include real failures.  Particularly useful to capture are: timeouts, cancellations (including the SDK cancelling in-flight ops when a connection drops), service/node/endpoint unavailable, authentication failures, and internal errors.
@@ -707,6 +710,19 @@ The mechanism is SDK-specific.  A callback configured alongside the other settin
 The stats are delivered as an object exposing only the human-readable text (as logged) and a JSON export.
 Both formats are explicitly undefined and may change in any release: the intent is that users can store them as an opaque blob for debugging, not parse them.
 
+## Pre-existing fundamentals
+As part of this design, sweeps were performed on existing SDK implementations to check that the new rules would not result in log spam or other harmful artifacts.  
+As long as the SDKs are following previous RFCs correctly, they will not.  
+But, some specific cases were discovered where there were SDK implementation discrepancies, that will be called out below.  
+None of these are behaviour changes required by this RFC.  They only restate existing RFC requirements that are not being universally followed, and will lead to incompatibility issues with this RFC until rectified.
+
+### Non-hosting nodes
+SDKs must not open bucket KV connections to nodes that do not host the bucket.
+Per [RFC 0048](0048-sdk3-bootstrapping.md), only the `nodesExt` entries index-matched against the bucket config's `nodes` list are KV nodes for that bucket.
+`nodesExt` can list further nodes with a KV port, for example during a rebalance-in or delta recovery, and select bucket on these fails with `NOT_FOUND` (0x01) until the bucket is placed there.
+Connecting to them would produce a steady stream of connect failures, and make diagnostics report the bucket as degraded.
+This was agreed across SDKs in CBD-2653.
+Temporary line that will be removed closer to RFC resolution time: At time of writing Java, Go and .NET implement.  C++ and Rust do not.
 
 # Changelog
 
