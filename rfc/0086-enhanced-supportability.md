@@ -655,11 +655,16 @@ Errors caused by the request itself (e.g. `ParsingFailure`) do trigger breakdown
 
 What counts as an operation, and how it is measured:
 
-* An operation is one call to a user-facing SDK API, however many requests the SDK sends to perform it.  For example, a `getAnyReplica`, a range scan, and a query that the SDK first has to prepare each count once.
-* Requests the SDK makes for its own purposes are not counted: pings (including those made by `waitUntilReady`), polling for durability or for management changes to take effect, config fetches, and so on.
-* Transactions do not get a line of their own.  The KV and query operations performed within a transaction are counted under those services.
-* Latency runs from the operation starting to it completing.  For streaming services (query, analytics, search, views) it should run to the end of the stream where practical, rather than to the first response, so that errors arriving mid-stream are also captured.
-* `srv` is the duration the server reports in the KV response, shown as `-` if it was not reported.  Where an operation was retried, it is the last attempt's.
+* An operation is one request sent to the server, as in app telemetry ([RFC 0084](0084-app-service-level-telemetry.md)), rather than one call to a user-facing SDK API as in the [RFC 0067](0067-extended-sdk-observability-rto-v2.md) metrics.
+  So each retry is a separate operation, and SDK APIs that send several requests count each one: e.g. a `getAllReplicas` with two replicas counts three, a range scan counts each create, continue and cancel, and a query that first needs a separate prepare counts two.
+  This keeps APIs with very different latency profiles (e.g. a long range scan) from distorting a service's latency, and these stats are largely about the network.
+* Retries do not show up in latency, since each attempt is measured separately.  They are visible instead in the `retry` field of the `net` line, by retry reason (e.g. `KV_TEMPORARY_FAILURE`).
+* A failure the user sees (e.g. a timeout) counts as one error, against the final attempt (or the most recent attempt, if none is in flight).
+* Requests the SDK makes for its own purposes count like any other: durability polling, polling for management changes to take effect, and a transaction's own requests (including staging, ATR and lost-transaction cleanup requests).  A user's `ping()` also counts.
+* The exceptions are connection and config housekeeping, which is not counted: config fetches, connection setup (e.g. `HELLO`, SASL, select bucket), collection ID fetches, and the pings made by `waitUntilReady`.
+* Transactions do not get a line of their own.
+* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the first response.  Errors arriving later in the stream still count against the operation.
+* `srv` is the duration the server reports in the KV response, shown as `-` if it was not reported.
 * p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact, and its time is when the operation that first reached it completed.
 
 The separator is `·` (U+00B7), which is in Latin-1 and survives most log pipelines.
