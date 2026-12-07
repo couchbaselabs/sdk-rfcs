@@ -73,6 +73,7 @@ The log line should contain (with leeway based on what is readily obtainable on 
 * The SDK name and version, and the build or git hash where the SDK knows it.
 * The platform: the OS, the language runtime and its version, and the number of CPUs.
 * An identifier for this SDK instance, matching the one in the periodic stats header and, where the SDK includes one, in the HELLO connection ID.
+  Where it is in the HELLO connection ID, it is formatted exactly as it is there (e.g. `00000F0C1A2B3C4D`), wherever it is logged.  The server logs the connection ID verbatim, in its `HELO` log line and connection stats, so a single search then finds the instance in both the SDK and server logs.
 * The connection string, subject to the SDK's usual log redaction for system-level data.
 * Every setting, with the value in effect, including defaults.  For example timeouts, security and certificate configuration, network, compression, app telemetry and periodic stats settings.
 * The number of cluster objects currently open in the process, where the SDK can count them.
@@ -243,7 +244,9 @@ Logging a connection event must never fail or affect the handling of the connect
 
 #### Connected
 
-A connection is connected once it is ready for operations: TCP connected, and TLS, HELLO, authentication and select bucket all completed, as applicable.  (GCCCP connections will skip the select bucket, in particular).
+There is a difference between a TCP connection having completed the initial TCP connection, and being fully ready for operational traffic.
+The latter is the one that is much more meaningful for users, so we will define a connection as connected once it is ready for operations: TCP connected, and TLS, HELLO, authentication and select bucket all completed, as applicable.  (GCCCP connections will skip the select bucket, in particular).
+Fetching the cluster config is not part of this, even if an SDK does it on every new connection: a failure to fetch it is not a connect failure.
 
 The log line must contain:
 
