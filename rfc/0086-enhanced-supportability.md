@@ -97,7 +97,9 @@ Creating many, especially without closing them, can be a common cause of resourc
 
 Where the SDK can count the cluster objects open at once in the process, it logs a WARN each time creating one takes the count over a limit.
 The default limit is 1, so a second open cluster object logs a WARN.
-SDKs may offer a setting to raise the limit.
+SDKs may offer a setting to raise the limit, suggested name `maxAllowedInstances` (as in Java).
+SDKs may optionally count per connection string instead of per process, so that an application legitimately connecting to several different clusters does not trigger the WARN.
+Two connection strings pointing at the same cluster would then be counted separately; this is accepted.
 
 The log line must contain:
 
@@ -108,20 +110,18 @@ The log line must contain:
 Example:
 
 ```
-WARN 2 SDK Cluster objects are now open at once, above the warning limit of 1.  This may be a resource leak: reuse a single Cluster object, and close each one when it is no longer needed.  If this many is intended, raise the limit with <example here>.
+WARN 2 SDK Cluster objects are now open at once, above the warning limit of 1.  This may be a resource leak: reuse a single Cluster object, and close each one when it is no longer needed.  If this many is intended, raise the limit with maxAllowedInstances.
 ```
 
 ### Risky security config
 
 When the application creates a cluster object, the SDK logs a WARN for each of these in its configuration:
 
-* Server certificate verification is disabled.
+* Server certificate verification is disabled, where the SDK can tell.
 * Hostname verification is disabled, where the SDK has a separate setting for it.
 * The connection string uses a Capella hostname (ending `.cloud.couchbase.com`), but TLS is not enabled.  Capella requires TLS, so connecting will fail.
 
 The log line must contain what was detected, and the setting that causes it.
-
-See also [Credentials sent without TLS](#credentials-sent-without-tls).
 
 Examples:
 
@@ -143,7 +143,7 @@ For each subsequent newer config, the SDK determines which of the categories bel
 |---|---|---|---|
 | `NODES` | Both | `nodesExt`: node hostnames, services, ports, alternate addresses and server groups.  Ignores `thisNode`, which differs depending on which node sent the config. | Yes |
 | `CLUSTER_CAPABILITIES` | Both | `clusterCapabilities` | Yes |
-| `CLUSTER_IDENTITY` | Cluster-level | `clusterUUID` and `clusterName` | Yes |
+| `CLUSTER_IDENTITY` | Both | `clusterUUID` and `clusterName` | Yes |
 | `BUCKET_CAPABILITIES` | Bucket | `bucketCapabilities` | Yes |
 | `LOCATOR` | Bucket | `nodeLocator` | Yes |
 | `BUCKET_TYPE` | Bucket | `bucketType` | Yes |
@@ -153,6 +153,8 @@ For each subsequent newer config, the SDK determines which of the categories bel
 | `NUM_PARTITIONS` | Bucket | The length of `vBucketServerMap.vBucketMap` | Yes |
 | `PARTITION_MAP` | Bucket | The contents of `vBucketServerMap.vBucketMap` | No: very frequent during rebalances |
 | `COLLECTIONS_MANIFEST` | Bucket | `collectionsManifestUid` | No: changes on every scope or collection create or drop |
+
+`FAST_FORWARD_MAP` only checks whether the field is present, for logging.  This RFC does not specify whether the SDKs should use the fast-forward map for routing.
 
 A change is meaningful if any meaningful category changed.
 The start and end of a rebalance are still logged at INFO, as the fast-forward map appears and disappears.
@@ -510,15 +512,6 @@ At any log level, including TRACE and any protocol-level logging, the SDK must n
 
 This is an exception to this RFC's focus on INFO and above, as logs at any level may end up in a support ticket.
 
-#### Credentials sent without TLS
-
-If the SDK is configured to send a password using SASL `PLAIN` on a connection without TLS, it logs a WARN once per cluster object, when it is created (as for [Risky security config](#risky-security-config)), as the password is sent in clear text.
-
-Example:
-```
-WARN Credentials for user [app-user] will be sent using SASL PLAIN without TLS, so the password will be sent in clear text
-```
-
 #### Credential updates
 
 When the application updates the credentials of a running SDK (e.g. a new password, or a refreshed JWT), the SDK logs a single INFO line for the update, rather than one per connection.
@@ -650,7 +643,7 @@ For consistency across SDKs, names come from the existing RFCs wherever possible
 
 Errors only include real failures.  Particularly useful to capture are: timeouts, cancellations (including the SDK cancelling in-flight ops when a connection drops), service/node/endpoint unavailable, authentication failures, and internal errors.
 Rather than listing what to include, we define what to exclude, so that new error types count by default.
-Expected KV outcomes that applications can reasonably use as control flow are excluded entirely.  The obvious ones are `DocumentNotFound`, and `DocumentExists` for caching use-cases, and we will also include `CasMismatch`, `DocumentLocked`, `PathNotFound`, `PathExists` and `PathMismatch`.
+Expected KV outcomes that applications can reasonably use as control flow are excluded entirely.  The obvious ones are `DocumentNotFound` (and `DocumentUnretrievable`, its replica-read form), and `DocumentExists` for caching use-cases, and we will also include `CasMismatch`, `DocumentLocked`, `PathNotFound`, `PathExists` and `PathMismatch`.
 Operations failing with one of these are regarded as successful for the purposes of this RFC, and count towards the op count and latency as normal.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
 Every included error other than a timeout counts towards `breakdownOnOperationErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
@@ -781,7 +774,7 @@ Per [RFC 0048](0048-sdk3-bootstrapping.md), only the `nodesExt` entries index-ma
 `nodesExt` can list further nodes with a KV port, for example during a rebalance-in or delta recovery, and select bucket on these fails with `NOT_FOUND` (0x01) until the bucket is placed there.
 Connecting to them would produce a steady stream of connect failures, and make diagnostics report the bucket as degraded.
 This was agreed across SDKs in CBD-2653.
-Temporary line that will be removed closer to RFC resolution time: At time of writing Java, Go and .NET implement.  C++ and Rust do not.
+Temporary line that will be removed closer to RFC resolution time: At time of writing Java and Go implement.  .NET partially implements (matches by hostname substring rather than index when `nodesExt` is longer).  C++ and Rust do not.
 
 # Changelog
 
