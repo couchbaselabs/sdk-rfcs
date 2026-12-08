@@ -174,6 +174,9 @@ The node should be log redacted at system level.
 
 The config is logged in full: even though it can be large for buckets with many partitions, it can be vital diagnostic information, meaningful changes are rare, and the information is considerably harder to extract from the server logs.
 
+Some SDKs update their cluster-level config from bucket configs as well, since they are close to a superset.
+If in that case one received config produces both a cluster-level and a bucket log line, the SDK may omit the JSON from the cluster-level line, and optionally refer to the bucket line instead, to avoid logging the same large config twice.
+
 Logging a topology change must never fail or affect the handling of the config.
 
 Example:
