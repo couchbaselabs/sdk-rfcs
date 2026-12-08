@@ -695,6 +695,39 @@ query ...
 
 Sub-window lines are shown for each service that has a line in the interval, even if it had no activity in that particular sub-window.
 
+In a breakdown, each service line (and each of its sub-window lines) is also followed by a `req` line, showing where requests' time went:
+
+```
+kv    n=1.1M err=3(UnambiguousTimeout=3) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/62@14:03:12 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0 · issue detected: kv sdk_delay io_wait=2.4s≥1s
+      req max ms encode=0.8 sdk=0.4 conn=0 io_wait=2400 compress=0.2 out=0.1 net=61 srv=0.3 in=0.1 decode=0.9 retry=0 user=2000
+ └ 14:00 kv    n=240k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.0 max=5/28 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0
+ └ 14:00 kv    req max ms encode=0.5 sdk=0.2 conn=0 io_wait=0.3 compress=0.1 out=0.1 net=27 srv=0.2 in=0.1 decode=0.6 retry=0 user=0.2
+ ...
+```
+
+Unlike latency, which measures each attempt separately, these follow a request from the start of the API call to the request completing, across any retries.
+For most APIs, e.g. a KV get, that is the whole API call.  APIs that send several requests (e.g. `getAllReplicas`) have phases for each.
+Where a request is retried, each phase is summed across its attempts.
+This is so a slow or timed out request can be traced to where its time went.  Each field is the max over requests completing in the window, taken independently.  
+Each phase below needs to be completely orthogonal - no time can be included in both.  
+The phases below are suggested but are somewhat dependent on the architecture of each SDK, and not every SDK will be able to provide every one.  
+SDKs should feel free to adjust, add or remove phases to suit their needs.
+Note that capturing timings at this granularity may be expensive: it applies to every request, on the hot path, whether or not a breakdown is logged.  SDKs should check the overhead, and merge or drop phases where it is not negligible.
+The overall goal is to break down the time spent handling requests as accurately and granularly as is possible and useful, focusing on what are likely to be key contention points (queues, buffers, networks).
+
+* `encode`: serializing the user's content, e.g. to JSON.
+* `sdk`: running SDK code, e.g. validation, building the request (except `encode` and `compress`) and handling the response (except `decode` and `compress`).  The aim here is to find slowness within the SDK itself, with any work that can take a while or block being ideally pulled out into its own separate phase. 
+* `conn`: waiting for a new connection to be opened for the request.  (Some SDKs handle this by putting the request into retry, which will show up in the `retry` phase instead; the `conn` phase can be dropped if so).
+* `io_wait`: waiting for an IO thread to pick the request up.  A large value suggests SDK threads are busy or blocked, e.g. by application code.
+* `compress`: compressing the request and decompressing the response (e.g. with Snappy).
+* `out`: written by the SDK, but not yet handed to the OS socket.  E.g. it's queued within the network library.  Not all network libraries will expose this information.
+* `net`: from there to the response arriving (at the kernel if `in` is measured, otherwise at the SDK), excluding `srv` where known.  The intent is to capture the network round trip as accurately as possible.
+* `srv`: the duration the server reports, as on the service line.  `-` if not reported, in which case it is included in `net`.
+* `in`: from the response arriving at the kernel layer to it being provided to the SDK, in the unlikely event that the network library provides this data.
+* `decode`: deserializing the response into the user's type, e.g. from JSON.  Where the SDK does this lazily in application code (e.g. when the application asks for a result's content), it can't be tracked here and this phase can be dropped.  It will ideally appear in `user` instead.
+* `retry`: waiting on retry backoffs, which in some SDKs may include waiting for a connection to become available.
+* `user`: how long application callbacks on the completed request held an SDK thread, where it can be measured.  This comes after the request completes, so isn't part of its own time, but it can hold up other requests (seen as their `io_wait`).  Note this can be a particularly key real-world diagnostic tool.
+
 There are specific breakdown triggers, defined in the `Configuration` section, that most SDKs should be able to implement.  
 In addition SDKs are free to implement additional ones, following these design aims:
 
@@ -714,6 +747,7 @@ Sub-windows are always collected, so the breakdown covers the interval in which 
 | `breakdownOnOperationTimeouts` | 10 | Timed out operations (`UnambiguousTimeout` or `AmbiguousTimeout`).  0 disables this trigger. |
 | `breakdownOnUnexpectedDisconnects` | 1 | Unexpected disconnects, as defined in [KV connections](#kv-connections).  0 disables this trigger. |
 | `breakdownOnAvgProcessCpuPercent` | 90 | Mean process CPU over the interval, as a percentage of all available cores.  The mean rather than the peak, so brief spikes do not trigger it.  0 disables this trigger. |
+| `breakdownOnSdkDelay` | 1s | Max `sdk`, `io_wait` or `user` [phase](#breakdowns) time of any request.  These point to the SDK being slow, starved or blocked, e.g. by application code on SDK threads.  0 disables this trigger. |
 
 Breakdown thresholds are evaluated over the whole interval, and are met when the value is ≥ the threshold.
 
