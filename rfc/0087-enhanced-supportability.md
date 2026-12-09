@@ -586,7 +586,7 @@ WARN Failed to connect to app telemetry endpoint ws://10.0.0.13:8091/_appTelemet
 
 ## Periodic stats
 
-The SDK collects a compact summary of its operations, connections, internal pressure and process resources, and logs it at INFO once per interval.
+The SDK collects a compact summary of its requests, connections, internal pressure and process resources, and logs it at INFO once per interval.
 
 We will ultimately aim to output similar stats alongside the typical SDK metrics via OpenTelemetry.  
 However, real-world experience has shown that many users are not capturing these metrics, and we cannot mandate it.  
@@ -600,9 +600,15 @@ Key design concerns:
 * We aim to log at a volume and frequency that will not be regarded as excessive by most, while also providing the granularity required for debugging.  This balance is struck via the 'breakdown triggers', defined below.
 * Descriptive rather than prescriptive.  A suggested style is provided, but SDKs should adjust to match their typical output.  Additionally, not every SDK will be able to provide every suggested field, and some SDKs will wish to add additional fields.
 
+Terms used in this section:
+
+* Operation: one call to a user-facing SDK API, e.g. `get` or `getAllReplicas`.
+* Request: one request the SDK makes for an operation, kept across retries.  Most operations are one request; some send several (e.g. `getAllReplicas` sends one per copy).  Breakdown `req` lines follow requests.
+* Attempt: one send of a request to the server.  A request retried twice is three attempts.  Service lines count attempts.
+
 ### Output
 
-One line per service that had any activity (operations or connection activity) in the interval, followed by `net` and `sys` lines, which are always present.
+One line per service that had any activity (attempts or connection activity) in the interval, followed by `net` and `sys` lines, which are always present.
 Each line always has the same fields (except `retry`, which is omitted if there were no retries), so they are easy to grep and compare:
 
 ```
@@ -615,10 +621,10 @@ sys   cpu proc avg=22% max=41% host avg=35% max=60% · heap avg=1.1GB max=1.6GB/
 The fields capture stats over the last window (5 minutes by default):
 
 * Service lines are labelled with the service identifiers from [RFC 0067](0067-extended-sdk-observability-rto-v2.md): `kv`, `query`, `search`, `analytics`, `views`, `management`, `eventing`.  While this sounds excessive, in many cases we will only see zero or one HTTP lines.
-  Each has: op count; errors, split by error name when non-zero; latency p50/p99/max, with the time the max was first reached.
+  Each has: attempt count; errors, split by error name when non-zero; latency p50/p99/max, with the time the max was first reached.
   KV shows server-reported duration alongside application-observed latency (`srv/app`).
   `connect`: connection successes (ready for operations), and failures (split by category when non-zero).  `disconnect`: unexpected disconnects, and planned closes (with idle closes for HTTP services, whose connections are much more transient than KV's).  Both as defined in [KV connections](#kv-connections).
-* `net`: the most SDK-specific line.  The aim here is to show useful internals.  The sample line here shows retries by retry reason (non-zero only); peak in-flight ops, and peak waiting on a retry backoff; peak bytes buffered for writing across all connections; and `sched_lag`, how far past their due time the SDK's own scheduled tasks ran.  A large `sched_lag` points to the process being starved, e.g. by GC pauses or application code blocking SDK threads.
+* `net`: the most SDK-specific line.  The aim here is to show useful internals.  The sample line here shows retries by retry reason (non-zero only); peak in-flight requests, and peak waiting on a retry backoff; peak bytes buffered for writing across all connections; and `sched_lag`, how far past their due time the SDK's own scheduled tasks ran.  A large `sched_lag` points to the process being starved, e.g. by GC pauses or application code blocking SDK threads.
 * `sys`: process and host CPU, as a percentage of all available cores (so 100% means every core fully busy); heap; resident memory (with container limit where available).  And a platform-specific GC.
 
 When non-zero, the categories look like this:
@@ -645,25 +651,28 @@ For consistency across SDKs, names come from the existing RFCs wherever possible
 Errors only include real failures.  Particularly useful to capture are: timeouts, cancellations (including the SDK cancelling in-flight ops when a connection drops), service/node/endpoint unavailable, authentication failures, and internal errors.
 Rather than listing what to include, we define what to exclude, so that new error types count by default.
 Expected KV outcomes that applications can reasonably use as control flow are excluded entirely.  The obvious ones are `DocumentNotFound` (and `DocumentUnretrievable`, its replica-read form), and `DocumentExists` for caching use-cases, and we will also include `CasMismatch`, `DocumentLocked`, `PathNotFound`, `PathExists` and `PathMismatch`.
-Operations failing with one of these are regarded as successful for the purposes of this RFC, and count towards the op count and latency as normal.
+Attempts failing with one of these are regarded as successful for the purposes of this RFC, and count towards the attempt count and latency as normal.
 A known limitation: SDKs raise `DocumentUnretrievable` when every replica request fails for any reason, not only `DocumentNotFound`, so this also hides e.g. a `getAnyReplica` where every replica timed out.  This is accepted, as a consequence of `DocumentUnretrievable` being too broad, rather than adding special handling here.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
 Every included error other than a timeout counts towards `breakdownOnOperationErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
 Errors caused by the request itself (e.g. `ParsingFailure`) do trigger breakdowns.  These should not reach production, so breakdowns from them should be rare, and it saves SDKs having to classify errors.
 
-What counts as an operation, and how it is measured:
+What counts as an attempt, and how it is measured:
 
-* An operation is one request sent to the server, as in app telemetry ([RFC 0084](0084-app-service-level-telemetry.md)), rather than one call to a user-facing SDK API as in the [RFC 0067](0067-extended-sdk-observability-rto-v2.md) metrics.
-  So each retry is a separate operation, and SDK APIs that send several requests count each one: e.g. a `getAllReplicas` with two replicas counts three, a range scan counts each create, continue and cancel, and a query that first needs a separate prepare counts two.
-  This keeps APIs with very different latency profiles (e.g. a long range scan) from distorting a service's latency, and these stats are largely about the network.
+* An attempt is one send of a request to the server, as in app telemetry ([RFC 0084](0084-app-service-level-telemetry.md)), rather than one call to a user-facing SDK API as in the [RFC 0067](0067-extended-sdk-observability-rto-v2.md) metrics (defined as an "operation" in this RFC).
+  So each retry is a separate attempt, and SDK APIs that send several requests count each one: e.g. a `getAllReplicas` with two replicas counts three, a range scan counts each create, continue and cancel, and a query that first needs a separate prepare counts two.
+  This keeps APIs with very different latency profiles (e.g. a long range scan) from distorting a service's latency, without requiring the overhead of the server's solution of per-op histograms.  It also keeps these stats focussed on the time spent doing useful work, rather than waiting in backoff retry queues.  
+  An accepted downside is that the latencies won't match exactly with the user's view, particularly when timeouts and retries are involved.
+  To help provide both, breakdowns will include `req` lines (detailed below) that will more accurately tie to the user's view.
 * Retries do not show up in latency, since each attempt is measured separately.  They are visible instead in the `retry` field of the `net` line, by retry reason (e.g. `KV_TEMPORARY_FAILURE`).
 * A failure the user sees (e.g. a timeout) counts as one error, against the final attempt (or the most recent attempt, if none is in flight).
-* Requests the SDK makes for its own purposes count like any other: durability polling, polling for management changes to take effect, and a transaction's own requests (including staging, ATR and lost-transaction cleanup requests).  A user's `ping()` also counts.
-* The exceptions are connection and config housekeeping, which is not counted: config fetches, connection setup (e.g. `HELLO`, SASL, select bucket), collection ID fetches, and the pings made by `waitUntilReady`.
+* Requests the SDK makes for its own purposes count like any other: durability polling, polling for management changes to take effect, and a transaction's own requests (including staging, ATR and lost-transaction cleanup requests).
+* The exceptions are connection and config housekeeping, which is not counted: config fetches, connection setup (e.g. `HELLO`, SASL, select bucket), keep-alives, and collection ID fetches.
+  The pings, whether made by `waitUntilReady` or an explicit ping, are counted.
 * Transactions do not get a line of their own.
-* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the first response.  Errors arriving later in the stream still count against the operation.
+* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the first response, and the attempt is counted then.  An error arriving later in the stream is counted as an error when it arrives, which may be in a later interval.
 * `srv` is the duration the server reports in the KV response, shown as `-` if it was not reported.
-* p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact, and its time is when the operation that first reached it completed.
+* p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact, and its time is when the attempt that first reached it completed (for streaming services, when its first response arrived).
 
 The separator is `·` (U+00B7), which is in Latin-1 and survives most log pipelines.
 
@@ -703,7 +712,7 @@ kv    n=1.1M err=3(UnambiguousTimeout=3) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=
  ...
 ```
 
-Unlike latency, which measures each attempt separately, these follow a request from the start of the API call to the request completing, across any retries.
+Unlike latency, which measures each attempt separately, these follow a request from the start of the API call to the request completing with success or failure back to the user, across any retries.
 For most APIs, e.g. a KV get, that is the whole API call.  APIs that send several requests (e.g. `getAllReplicas`) have phases for each.
 Where a request is retried, each phase is summed across its attempts.
 This is so a slow or timed out request can be traced to where its time went.  Each field is the max over requests completing in the window, taken independently.  
