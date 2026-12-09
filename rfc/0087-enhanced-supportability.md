@@ -310,6 +310,7 @@ A connected connection can end in two ways:
 
 In short, an unexpected disconnect is any end that the SDK did not plan, whoever initiated it.
 If the server closes the connection before the SDK has a config without the node, as can happen in a rebalance-out or failover, it is an unexpected disconnect.
+It is logged at WARN, as the node is still in the SDK's topology.  This is intended: at that point the SDK cannot tell it apart from a crash.
 Once the SDK has decided to close a connection, however it then ends counts as closed.  For example, during shutdown the server may close the connection before the SDK's own close completes.
 
 A failed reauthentication (e.g. on a JWT refresh) is treated as an authentication failure, and the resulting disconnect gives that as its reason.
@@ -633,7 +634,7 @@ For consistency across SDKs, names come from the existing RFCs wherever possible
 * Operation errors use the [RFC 0058](0058-error-handling.md) error name without any `Exception` suffix (e.g. `UnambiguousTimeout`, `RequestCanceled`).  Where an error has no RFC name, the SDK uses its own error name, also without the suffix.  This includes generic errors (e.g. `Query` for `QueryException` and `Couchbase` for `CouchbaseException`) and platform errors (e.g. `IllegalArgument` for Java's `IllegalArgumentException`).
 * Retry reasons use the [RFC 0049](0049-sdk3-retry-handling.md) names (e.g. `KV_NOT_MY_VBUCKET`).  Where an SDK's retry reason has no RFC equivalent, it uses its own name.
 * Connection failures use these categories:
-  * `ConnectTimeout`: the connection attempt timed out.
+  * `ConnectTimeout`: the connection attempt timed out, at any stage.  The stage on the connect failed line says where.
   * `ConnectionRefused`: the server actively refused the connection.
   * `TlsFailure`: the TLS handshake failed.
   * `AuthenticationFailure`: authentication failed (the RFC 0058 name).
@@ -645,6 +646,7 @@ Errors only include real failures.  Particularly useful to capture are: timeouts
 Rather than listing what to include, we define what to exclude, so that new error types count by default.
 Expected KV outcomes that applications can reasonably use as control flow are excluded entirely.  The obvious ones are `DocumentNotFound` (and `DocumentUnretrievable`, its replica-read form), and `DocumentExists` for caching use-cases, and we will also include `CasMismatch`, `DocumentLocked`, `PathNotFound`, `PathExists` and `PathMismatch`.
 Operations failing with one of these are regarded as successful for the purposes of this RFC, and count towards the op count and latency as normal.
+A known limitation: SDKs raise `DocumentUnretrievable` when every replica request fails for any reason, not only `DocumentNotFound`, so this also hides e.g. a `getAnyReplica` where every replica timed out.  This is accepted, as a consequence of `DocumentUnretrievable` being too broad, rather than adding special handling here.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
 Every included error other than a timeout counts towards `breakdownOnOperationErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
 Errors caused by the request itself (e.g. `ParsingFailure`) do trigger breakdowns.  These should not reach production, so breakdowns from them should be rare, and it saves SDKs having to classify errors.
