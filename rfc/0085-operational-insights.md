@@ -759,7 +759,7 @@ The serialized form is a JSON object with the `requestID` and `handle` propertie
 
 All SDKs must use this form, so a handle serialized by one SDK can be deserialized by another. Applications should treat the serialized string as opaque.
 
-The serialized form is part of the public API. Later SDK versions must accept handles serialized by earlier versions. New properties may be added in later revisions of this RFC, but `requestID` and `handle` must not be renamed or removed, and a new property must not be required to deserialize a handle.
+The serialized form is part of the public API. Later SDK versions must accept handles serialized by earlier versions. Earlier SDK versions are not required to accept forms added later. A later revision that changes the form should add a `version` property. A serialized handle without a `version` property uses the form above.
 
 #### ToSerialized
 
@@ -795,6 +795,8 @@ The SDK must ignore any other properties in the JSON object.
 ##### Using a Deserialized Handle
 
 The server ties a query to the user who started it. A `Cluster` with credentials for a different user receives `404 Not Found` from `FetchStatus`, which raises a `QueryNotFoundException`. Applications must deserialize the handle with a `Cluster` that has credentials for the user who started the query.
+
+A query is also tied to the cluster that started it. If the `Cluster` points to a different cluster, the server returns `404 Not Found`, the same as for a different user. `FetchStatus` and `FetchResults` raise a `QueryNotFoundException`. `Cancel` and `DiscardResults` treat `404` as success, so they do nothing and raise no error. If the credentials are not valid on that cluster, the SDK raises an `InvalidCredentialException`.
 
 A deserialized handle can be used from any node in the cluster. The query's results can be fetched more than once until `DiscardResults` is called or the server's result TTL expires, so a process may fetch results that another process has already fetched.
 
@@ -1017,7 +1019,6 @@ The following topics are considered to be out of scope until future iterations o
 * 2026-12-09 - Revision #5 (Jared Casey)
     * Added `QueryHandle.ToSerialized` and `QueryHandle.FromSerialized` with a JSON serialized form shared by all SDKs.
     * Removed serialization of `QueryHandle` from Out of Scope.
-    * Required SDKs to use every handle only as a path on the cluster endpoint, never as a URL.
 
 # Signoff
 
