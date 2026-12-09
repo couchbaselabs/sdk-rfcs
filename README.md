@@ -81,7 +81,7 @@ The following index represents the RFC numbers in their natural order, but then 
 | 82    | [Columnar API Error Handling and Retries](https://docs.google.com/document/d/12WJ4i-B9CcNjIq5NnaFXbxZQfaaNm_tzemrmlRl5YcE)                                                                                             | David N                | DRAFT  |
 | 83    | [API Versioning](https://docs.google.com/document/d/1GFp25bBHMg6kuFhaz0OEA0kQl_gY9ysNOeTK3M-K2Sc)                                                                                             | Jared                | DRAFT  |
 | 85    | [Operational Insights (previously Enterprise Analytics)](rfc/0085-operational-insights.md)                                                                                             | Jared                | DRAFT  |
-| 86    | [Enhanced Supportability](rfc/0086-enhanced-supportability.md)                                                                                             | Graham P.                | DRAFT  |
+| 87    | [Enhanced Supportability](rfc/0087-enhanced-supportability.md)                                                                                             | Graham P.                | DRAFT  |
 
 ### Identified RFCs
 

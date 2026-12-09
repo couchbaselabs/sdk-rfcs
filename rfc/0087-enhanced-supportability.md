@@ -1,7 +1,7 @@
 # Meta
 
 * RFC Name: Enhanced Supportability
-* RFC ID: 86
+* RFC ID: 87
 * Start-Date: 2026-12-01
 * Owners: Graham Pople
 * Current Status: DRAFT
