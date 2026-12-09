@@ -444,7 +444,7 @@ As the Operational Insights SDK is a lightweight wrapper over an HTTP client the
 
 ### Backoff Calculation
 
-In between retries, the SDK should use a capped exponential backoff with full jitter, starting at 100 milliseconds, with an exponent of 2 and capped at 1 minute. If the calculated backoff would exceed the timeout deadline, the SDK should immediately report a timeout instead of waiting for the backoff duration to elapse.
+In between retries, the SDK should use a capped exponential backoff with full jitter, starting at 100 milliseconds, with an exponent of 2 and capped at 1 minute. If the calculated backoff would exceed the timeout deadline, the SDK should immediately report a timeout instead of waiting for the backoff duration to elapse. `FetchResults` has no overall deadline, so its retries are limited only by `MaxRetries`.
 
 # Server Async Requests SDK API
 
@@ -823,10 +823,9 @@ Sends an HTTP request to the server.
 type FetchResultsOptions {
     Deserializer(Deserializer) FetchResultsOptions
 
-    /// Maximum time the SDK waits for data from the server: first
-    /// for the response to start (time to first byte), then for
-    /// each subsequent read while streaming. Does not bound the
-    /// stream as a whole. See Timeouts below.
+    /// Maximum time the SDK waits for each read of data from the
+    /// server, including the wait for the response to start. Does
+    /// not bound the stream as a whole. See Timeouts below.
     /// Default = TimeoutOptions.HandleRequestTimeout (10 seconds)
     ReadTimeout(Duration) FetchResultsOptions
 }
@@ -838,12 +837,11 @@ The SDK should return a `QueryResult` which is the mechanism the application wil
 
 **Timeouts**
 
-`FetchResultsOptions.ReadTimeout` applies only to `FetchResults`, whenever the SDK is waiting for results data from the server. It is applied in two phases:
+`FetchResultsOptions.ReadTimeout` applies only to `FetchResults`. It bounds each wait for data from the server, including the wait for the response to start. If no bytes arrive within `ReadTimeout`, the SDK should raise a `TimeoutException`. The SDK should not retry after this timeout. Connection establishment is not included and is governed by `TimeoutOptions.ConnectTimeout`.
 
-* **Before the response starts:** `ReadTimeout` bounds the time from sending the request until the SDK receives the start of the response. Connection establishment is not included; it is governed by `TimeoutOptions.ConnectTimeout`. Retries during this phase, including any retry made after reading the first row as described in the [Columnar API Streaming RFC][sdk-rfc-0081], count toward the same `ReadTimeout`. If the response has not started within `ReadTimeout`, the SDK should raise a `TimeoutException`.
-* **After the response starts:** `ReadTimeout` bounds each wait for more data from the server. If the SDK is waiting for data and receives no bytes for longer than `ReadTimeout`, it should raise a `TimeoutException`. Time the application spends not requesting rows does not count. The SDK should not retry once rows have been returned to the application; the application may call `FetchResults` again with the same handle if it wants to.
+SDKs should implement this by setting their HTTP client's read or idle timeout to `ReadTimeout` for the `FetchResults` request. This is a deliberate exception to [HTTP Client Tunables](#http-client-tunables). SDKs whose HTTP client cannot do this natively, such as a network library that pushes data to the SDK, should match this behavior as closely as they can. This applies to both the streaming and buffered APIs (see the [Columnar API Streaming RFC][sdk-rfc-0081]).
 
-SDKs should implement the second phase by setting their HTTP client's read or idle timeout to `ReadTimeout` for the `FetchResults` request. This is a deliberate exception to [HTTP Client Tunables](#http-client-tunables). Where the HTTP client does not natively support this (for example, network libraries that push data to the SDK rather than the SDK pulling it), SDKs should get as close to this behavior as their HTTP library allows, on a best-effort basis. This applies to both the streaming and buffered APIs (see the [Columnar API Streaming RFC][sdk-rfc-0081]).
+Other retriable failures are retried as usual until rows are returned to the application. This includes any retry made after reading the first row, as described in the [Columnar API Streaming RFC][sdk-rfc-0081]. Each attempt gets a fresh `ReadTimeout`. Retries are bounded only by the `MaxRetries` limit. Once rows have been returned to the application, the SDK should not retry. The application may call `FetchResults` again with the same handle.
 
 Unlike the synchronous query API, the stream as a whole is not bounded by a client-side timeout. As long as the server keeps sending data, the stream continues. The query has already completed on the server, and the application controls how quickly results are consumed. This is an intentional exception to the Timeout section of the [Columnar API Streaming RFC][sdk-rfc-0081]. Applications must close or cancel the `QueryResult` when they stop consuming it, and SDKs should release the underlying connection when this happens. An application that keeps an open `QueryResult` without consuming or closing it holds its connection indefinitely. A client-side limit on the whole stream may be added later if users need one (see Out of Scope).
 
@@ -952,8 +950,8 @@ The following topics are considered to be out of scope until future iterations o
     * Converted from Google Doc to Markdown.
     * Renamed from Enterprise Analytics to Operational Insights (October 2026 name change).
     * Base exception now uses the "OperationalInsights" or "Insights" prefix instead of "Analytics".
-* 2026-11-06 - Revision #4 (Jared Casey)
-    * Added `FetchResultsOptions.ReadTimeout`.
+* 2026-12-09 - Revision #4 (Jared Casey)
+    * Added `FetchResultsOptions.ReadTimeout` and specified how SDKs should apply it.
     * Clarified that `StartQueryOptions.Timeout` is server-side only.
 
 # Signoff
