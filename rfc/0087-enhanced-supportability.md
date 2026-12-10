@@ -334,7 +334,7 @@ Connections to the HTTP services (query, search and so on) use the same outcomes
 * Attempts, connected and closed, including idle closes: DEBUG.
 * Connect failed: as for KV.
 * Unexpected disconnect while a request was in flight: as for KV.
-* Unexpected disconnect while idle: DEBUG, and counted as `disconnect closed(idle)` in the periodic stats rather than `disconnect unexpected`.
+* Unexpected disconnect while idle: DEBUG, and counted as `disconnect closed(idle)` in the periodic stats rather than `disconnect unexpected`.  This is routine (e.g. the server or a load balancer closing an idle keep-alive connection), so the line should not describe it as unexpected.
 
 The connection ID only applies where the service has one.
 
@@ -363,6 +363,7 @@ WARN KV connection to 10.0.0.14:11207 for bucket [travel-sample], local 10.0.1.5
 INFO KV connection to 10.0.0.16:11207 for bucket [travel-sample], local 10.0.1.5:53151, id 00000F0C1A2B3C4D/000000000000A4F9, disconnected unexpectedly after 3h02m: closed by server; node is no longer in the topology
 INFO Closed KV connection to 10.0.0.17:11207 for bucket [travel-sample], local 10.0.1.5:53160, id 00000F0C1A2B3C4D/000000000000A4FB, after 3h02m: node removed in revision 1.4581
 WARN Query connection to 10.0.0.12:18093, local 10.0.1.5:53300, disconnected unexpectedly after 2.1s with a request in flight: Connection reset by peer
+DEBUG Idle query connection to 10.0.0.12:18093, local 10.0.1.5:53301, closed after 45s: closed by server
 ```
 
 ### DNS SRV
