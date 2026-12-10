@@ -242,6 +242,7 @@ Once the node has left the topology the SDK expects to stop reaching it, so this
 SDKs use the topology as they currently know it, and use WARN where they cannot easily tell.  It is accepted that this will be best-effort.
 
 Logging the start of each attempt is optional, at INFO, as the connected and connect failed lines carry the attempt number and duration.
+The attempt number counts consecutive attempts since the connection was last established (or first requested), starting at 1.  SDKs that open connections in parallel rounds may count rounds instead.
 
 Local and remote addresses are subject to the SDK's usual log redaction for system-level data.
 
