@@ -158,8 +158,8 @@ type TimeoutOptions {
     ConnectTimeout(Duration) TimeoutOptions
 
     /// Timeout applied to HTTP requests in the server async query
-    /// requests API. For FetchResults, this is the default for
-    /// FetchResultsOptions.ReadTimeout.
+    /// requests API, except FetchResults (see
+    /// FetchResultsOptions.ReadTimeout).
     /// Default = 10 seconds
     HandleRequestTimeout(Duration) TimeoutOptions
 
@@ -826,7 +826,7 @@ type FetchResultsOptions {
     /// Maximum time the SDK waits for each read of data from the
     /// server, including the wait for the response to start. Does
     /// not bound the stream as a whole. See Timeouts below.
-    /// Default = TimeoutOptions.HandleRequestTimeout (10 seconds)
+    /// Default = 30 seconds
     ReadTimeout(Duration) FetchResultsOptions
 }
 ```
@@ -838,6 +838,8 @@ The SDK should return a `QueryResult` which is the mechanism the application wil
 **Timeouts**
 
 `FetchResultsOptions.ReadTimeout` applies only to `FetchResults`. It bounds each wait for data from the server, including the wait for the response to start. If no bytes arrive within `ReadTimeout`, the SDK should raise a `TimeoutException`. The SDK should not retry after this timeout. Connection establishment is not included and is governed by `TimeoutOptions.ConnectTimeout`.
+
+The default `ReadTimeout` (30 seconds) is deliberately longer than `HandleRequestTimeout` (10 seconds). A failed status poll is cheap to repeat, but a stalled read can lose a results stream that is nearly complete. A longer default lets long result streams survive brief network interruptions, which is one of the main reasons to use the server async API.
 
 SDKs should implement this by setting their HTTP client's read or idle timeout to `ReadTimeout` for the `FetchResults` request. This is a deliberate exception to [HTTP Client Tunables](#http-client-tunables). SDKs whose HTTP client cannot do this natively, such as a network library that pushes data to the SDK, should match this behavior as closely as they can. This applies to both the streaming and buffered APIs (see the [Columnar API Streaming RFC][sdk-rfc-0081]).
 
