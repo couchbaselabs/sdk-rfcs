@@ -5,7 +5,7 @@
 * Start Date: 2025-04-02
 * Owners: Jared Casey
 * Current Status: DRAFT
-* Revision: #3
+* Revision: #4
 * Relates to:
     * [SDK-RFC#79 (Columnar API Foundation)][sdk-rfc-0079]
     * [SDK-RFC#80 (Columnar API Connection Management)][sdk-rfc-0080]
@@ -157,8 +157,9 @@ type TimeoutOptions {
     /// Default = 10 seconds
     ConnectTimeout(Duration) TimeoutOptions
 
-    /// Timeout applied to all HTTP requests in the server async query
-    /// requests API.
+    /// Timeout applied to HTTP requests in the server async query
+    /// requests API, except FetchResults (see
+    /// FetchResultsOptions.ReadTimeout).
     /// Default = 10 seconds
     HandleRequestTimeout(Duration) TimeoutOptions
 
@@ -443,7 +444,7 @@ As the Operational Insights SDK is a lightweight wrapper over an HTTP client the
 
 ### Backoff Calculation
 
-In between retries, the SDK should use a capped exponential backoff with full jitter, starting at 100 milliseconds, with an exponent of 2 and capped at 1 minute. If the calculated backoff would exceed the timeout deadline, the SDK should immediately report a timeout instead of waiting for the backoff duration to elapse.
+In between retries, the SDK should use a capped exponential backoff with full jitter, starting at 100 milliseconds, with an exponent of 2 and capped at 1 minute. If the calculated backoff would exceed the timeout deadline, the SDK should immediately report a timeout instead of waiting for the backoff duration to elapse. `FetchResults` has no overall deadline, so its retries are limited only by `MaxRetries`.
 
 # Server Async Requests SDK API
 
@@ -500,6 +501,8 @@ type StartQueryOptions {
     MaxRetries(int) StartQueryOptions // **VOLATILE**
 }
 ```
+
+`StartQueryOptions.Timeout` is the server-side execution timeout for the query. It does not change client-side timeouts for any server async API operation. Client-side timeouts are set by `TimeoutOptions.HandleRequestTimeout` and, for FetchResults, `FetchResultsOptions.ReadTimeout`.
 
 **Response**
 
@@ -819,12 +822,30 @@ Sends an HTTP request to the server.
 ```
 type FetchResultsOptions {
     Deserializer(Deserializer) FetchResultsOptions
+
+    /// Maximum time the SDK waits for each read of data from the
+    /// server, including the wait for the response to start. Does
+    /// not bound the stream as a whole. See Timeouts below.
+    /// Default = 30 seconds
+    ReadTimeout(Duration) FetchResultsOptions
 }
 ```
 
 **Response**
 
-The SDK should return a `QueryResult` which is the mechanism the application will use to stream query rows. The behavior of the `QueryResult` (and the response from the server) should be the same as in the synchronous query API.
+The SDK should return a `QueryResult` which is the mechanism the application will use to stream query rows. The behavior of the `QueryResult` (and the response from the server) should be the same as in the synchronous query API, except for timeouts (see below).
+
+**Timeouts**
+
+`FetchResultsOptions.ReadTimeout` applies only to `FetchResults`. It bounds each wait for data from the server, including the wait for the response to start. If no bytes arrive within `ReadTimeout`, the SDK should raise a `TimeoutException`. The SDK should not retry after this timeout. Connection establishment is not included and is governed by `TimeoutOptions.ConnectTimeout`.
+
+The default `ReadTimeout` (30 seconds) is deliberately longer than `HandleRequestTimeout` (10 seconds). A failed status poll is cheap to repeat, but a stalled read can lose a results stream that is nearly complete. A longer default lets long result streams survive brief network interruptions, which is one of the main reasons to use the server async API.
+
+SDKs should implement this by setting their HTTP client's read or idle timeout to `ReadTimeout` for the `FetchResults` request. This is a deliberate exception to [HTTP Client Tunables](#http-client-tunables). SDKs whose HTTP client cannot do this natively, such as a network library that pushes data to the SDK, should match this behavior as closely as they can. This applies to both the streaming and buffered APIs (see the [Columnar API Streaming RFC][sdk-rfc-0081]).
+
+Other retriable failures are retried as usual until rows are returned to the application. This includes any retry made after reading the first row, as described in the [Columnar API Streaming RFC][sdk-rfc-0081]. Each attempt gets a fresh `ReadTimeout`. Retries are bounded only by the `MaxRetries` limit. Once rows have been returned to the application, the SDK should not retry. The application may call `FetchResults` again with the same handle.
+
+Unlike the synchronous query API, the stream as a whole is not bounded by a client-side timeout. As long as the server keeps sending data, the stream continues. The query has already completed on the server, and the application controls how quickly results are consumed. This is an intentional exception to the Timeout section of the [Columnar API Streaming RFC][sdk-rfc-0081]. Applications must close or cancel the `QueryResult` when they stop consuming it, and SDKs should release the underlying connection when this happens. An application that keeps an open `QueryResult` without consuming or closing it holds its connection indefinitely. A client-side limit on the whole stream may be added later if users need one (see Out of Scope).
 
 **Errors and Retries**
 
@@ -918,6 +939,7 @@ The following topics are considered to be out of scope until future iterations o
 ## Server Async Query Requests
 
 * Tunable `resultTTL`
+* A client-side timeout on the stream as a whole for `FetchResults`
 * Serialization and result partitions
     * NOTE: We should think through serialized scope-level query handles that are then deserialized on the cluster (and vice-versa)
 
@@ -930,6 +952,9 @@ The following topics are considered to be out of scope until future iterations o
     * Converted from Google Doc to Markdown.
     * Renamed from Enterprise Analytics to Operational Insights (October 2026 name change).
     * Base exception now uses the "OperationalInsights" or "Insights" prefix instead of "Analytics".
+* 2026-12-09 - Revision #4 (Jared Casey)
+    * Added `FetchResultsOptions.ReadTimeout` and specified how SDKs should apply it.
+    * Clarified that `StartQueryOptions.Timeout` is server-side only.
 
 # Signoff
 
