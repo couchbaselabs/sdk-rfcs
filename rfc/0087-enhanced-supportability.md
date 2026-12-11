@@ -267,7 +267,7 @@ It may contain why the connection was made, where the SDK knows it: for example 
 This shows how the SDK reacted to a new config.
 This may not always be easily determined and is best-effort.
 
-It may optionally contain how long each stage of the attempt took.
+It may optionally contain how long each stage of the attempt took, kept compact, e.g. `(hello 0.4ms, auth 1.6ms, select_bucket 0.3ms)`.
 
 The line is logged at INFO.
 The SDK should aim for a single INFO line per successful connection, to avoid spam.  It can log more (e.g. for successful stages before that), but ideally these will be at DEBUG.
@@ -326,6 +326,7 @@ The log line must contain:
 * The reason: for an unexpected disconnect, the underlying error, or that the server closed it.  For a close, why the SDK closed it, including the config revision if the node was removed from the config.
 
 It may optionally contain how many operations were in flight on the connection, and whether the node is in the current topology.
+It may say what the SDK does next, e.g. reconnecting, where it knows.
 
 #### HTTP service connections
 
@@ -355,7 +356,7 @@ This only applies to HTTP.  For KV, the SDK reads the HELLO response before the 
 #### Examples
 
 ```
-INFO Connected to KV 10.0.0.12:11207 (TLSv1.3, TLS_AES_256_GCM_SHA384) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, attempt 1 in 38ms (node added in revision 1.4520)
+INFO Connected to KV 10.0.0.12:11207 (TLSv1.3, TLS_AES_256_GCM_SHA384) for bucket [travel-sample], local 10.0.1.5:53122, id 00000F0C1A2B3C4D/000000000000A4F2, attempt 1 in 38ms (tcp 12ms, tls 21ms, hello 1.1ms, auth 3.1ms, select_bucket 0.6ms); node added in revision 1.4520
 WARN Failed to connect to KV 10.0.0.14:11207 (TLS) for bucket [travel-sample], attempt 3 after 2500ms, at stage tcp: ConnectionRefused (Connection refused); retrying in 500ms
 INFO Failed to connect to KV 10.0.0.15:11207 (TLS) for bucket [travel-sample], attempt 2 after 10000ms, at stage tcp: ConnectTimeout (connect timed out); node is no longer in the topology
 WARN Failed to connect to KV 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10.0.1.5:53170, id 00000F0C1A2B3C4D/000000000000A4FD, attempt 1 after 45ms, at stage auth: AuthenticationFailure (user [app-user] using PLAIN: AUTH_ERROR (0x20), server ref 3b1f8e2a-6c4d-4b7e-9a51-2f0c7d8e6a14)
@@ -490,7 +491,7 @@ It may optionally contain:
 
 * The mechanisms the server offered.
 * The bucket, if any.
-* For a JWT, its expiry time.  Other claims should not be logged, as they may identify a person.
+* For a JWT, its expiry time.  Other claims may identify a person, so they are subject to the SDK's usual log redaction for user data.
 
 The node is subject to the SDK's usual log redaction for system-level data.
 
@@ -507,7 +508,7 @@ WARN KV connection to 10.0.0.12:11207 (TLS) for bucket [travel-sample], local 10
 At any log level, including TRACE and any protocol-level logging, the SDK must never log:
 
 * Passwords.
-* Tokens, including JWTs, whole or in part.
+* Tokens, including encoded JWTs, whole or in part.  A JWT's decoded header and claims are not secret, and may be logged as user data (subject to the SDK's usual log redaction for user data); its signature must never be.
 * SASL payloads, in either direction.
 * HTTP `Authorization` headers.
 * Raw packets or buffers from the authentication exchange.
