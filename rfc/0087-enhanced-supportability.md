@@ -673,7 +673,7 @@ What counts as an attempt, and how it is measured:
 * The exceptions are connection and config housekeeping, which is not counted: config fetches, connection setup (e.g. `HELLO`, SASL, select bucket), keep-alives, and collection ID fetches.
   The pings, whether made by `waitUntilReady` or an explicit ping, are counted.
 * Transactions do not get a line of their own.
-* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the end of the stream, and the attempt is counted then.  The end of the stream is when the SDK has read all of it, or the connection closes.  Where the SDK reads the rest of the stream even if the application cancels or never reads the rows, those are counted too.  An error arriving in the stream is counted with the attempt.
+* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the end of the stream, and the attempt is counted then.  The end of the stream is when the SDK has read all of it, or the connection closes.  Where the application reads the rows at its own pace, this includes its backpressure.  Where the SDK reads the rest of the stream even if the application cancels or never reads the rows, latency runs until it has done so.  An error arriving in the stream is counted with the attempt.
 * `srv` is the duration the server reports in the KV response, shown as `-` if it was not reported.
 * p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact (unless [sampling](#sampling) is on), and its time is when the attempt that first reached it completed (for streaming services, when its stream ended).
 
