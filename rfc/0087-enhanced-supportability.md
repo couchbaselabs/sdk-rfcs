@@ -673,9 +673,9 @@ What counts as an attempt, and how it is measured:
 * The exceptions are connection and config housekeeping, which is not counted: config fetches, connection setup (e.g. `HELLO`, SASL, select bucket), keep-alives, and collection ID fetches.
   The pings, whether made by `waitUntilReady` or an explicit ping, are counted.
 * Transactions do not get a line of their own.
-* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the first response, and the attempt is counted then.  An error arriving later in the stream is counted as an error when it arrives, which may be in a later interval.
+* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the end of the stream, and the attempt is counted then.  The end of the stream is when the SDK has read all of it, or the connection closes.  Where the SDK reads the rest of the stream even if the application cancels or never reads the rows, those are counted too.  An error arriving in the stream is counted with the attempt.
 * `srv` is the duration the server reports in the KV response, shown as `-` if it was not reported.
-* p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact, and its time is when the attempt that first reached it completed (for streaming services, when its first response arrived).
+* p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact (unless [sampling](#sampling) is on), and its time is when the attempt that first reached it completed (for streaming services, when its stream ended).
 
 The separator is `·` (U+00B7), which is in Latin-1 and survives most log pipelines.
 
@@ -736,6 +736,7 @@ The overall goal is to break down the time spent handling requests as accurately
 * `in`: from the response arriving at the kernel layer to it being provided to the SDK, in the unlikely event that the network library provides this data.
 * `decode`: deserializing the response into the user's type, e.g. from JSON.  Where the SDK does this lazily in application code (e.g. when the application asks for a result's content), it can't be tracked here and this phase can be dropped.  It will ideally appear in `user` instead.
 * `retry`: waiting on retry backoffs, which in some SDKs may include waiting for a connection to become available.
+* `stream`: streaming services only, from the first response to the end of the stream.  This is server and network time where the SDK reads the whole stream itself (e.g. a blocking API), and also includes the application's backpressure where it reads the rows at its own pace.
 * `user`: how long application callbacks on the completed request held an SDK thread, where it can be measured.  This comes after the request completes, so isn't part of its own time, but it can hold up other requests (seen as their `io_wait`).  Note this can be a particularly key real-world diagnostic tool.
 
 There are specific breakdown triggers, defined in the `Configuration` section, that most SDKs should be able to implement.  
@@ -753,6 +754,7 @@ Sub-windows are always collected, so the breakdown covers the interval in which 
 | `mode` | `LOG` | `LOG`: collect, log, and deliver to the application.  `COLLECT_ONLY`: collect and deliver to the application, but do not log.  `DISABLED`: do not collect. |
 | `interval` | 5m | Minimum 10s, to prevent excessive logging.  Lower values raise an `InvalidArgumentException`. |
 | `subWindows` | 5 | Number of sub-windows per interval, for the breakdown.  Each sub-window is `interval / subWindows` long.  0 or 1 disables the breakdown. |
+| `sampleEvery` | 1 | Time 1 request in this many, so users can reduce the per-request cost.  1 times every request.  See [Sampling](#sampling).  Values below 1 raise an `InvalidArgumentException`. |
 | `breakdownOnOperationErrors` | 1 | Failed operations, excluding timeouts and expected errors.  0 disables this trigger. |
 | `breakdownOnOperationTimeouts` | 10 | Timed out operations (`UnambiguousTimeout` or `AmbiguousTimeout`).  0 disables this trigger. |
 | `breakdownOnUnexpectedDisconnects` | 1 | Unexpected disconnects, as defined in [KV connections](#kv-connections).  0 disables this trigger. |
@@ -765,6 +767,15 @@ A value of < 0 for any numerical value raises an `InvalidArgumentException`.
 
 Additionally, SDKs are free to expose platform-specific breakdown triggers, such as `breakdownOnGcPause` and `breakdownOnHeapAfterGcPercent` (heap in use after the most recent GC, as a percentage of max heap) in JVM.  
 Triggering on excess internal network queues, or particular errors from network libraries, are also sensible to consider.
+
+#### Sampling
+
+Timing a request costs a little on the thread completing it, often an IO thread, so is paid by every request on a busy application.
+`sampleEvery` lets users dial this down: with N > 1, only every Nth request is timed.
+
+* Counts stay exact.  `n`, `err`, connection and retry counts include every attempt, so the error, timeout and disconnect breakdown triggers are unaffected.
+* Latency p50/p99/max, `srv`, and the `req` phase maxima come from the sampled requests only.  The maxima are no longer exact, so are shown as `samp_max` rather than `max`, and the first line shows the rate, e.g. `sample=1/100`.
+* Triggers based on timings (`breakdownOnSdkDelay`) are evaluated over the sampled requests only, so can miss a slow request that was not sampled.
 
 ### Delivery to the application
 
