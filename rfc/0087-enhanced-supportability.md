@@ -657,7 +657,7 @@ net   retry KV_NOT_MY_VBUCKET=120 SOCKET_CLOSED_WHILE_IN_FLIGHT=35 · inflight m
 
 For consistency across SDKs, names come from the existing RFCs wherever possible:
 
-* Operation errors use the [RFC 0058](0058-error-handling.md) error name without any `Exception` suffix (e.g. `UnambiguousTimeout`, `RequestCanceled`).  Where an error has no RFC name, the SDK uses its own error name, also without the suffix.  This includes generic errors (e.g. `Query` for `QueryException` and `Couchbase` for `CouchbaseException`) and platform errors (e.g. `IllegalArgument` for Java's `IllegalArgumentException`).
+* Request errors use the [RFC 0058](0058-error-handling.md) error name without any `Exception` suffix (e.g. `UnambiguousTimeout`, `RequestCanceled`).  Where an error has no RFC name, the SDK uses its own error name, also without the suffix.  This includes generic errors (e.g. `Query` for `QueryException` and `Couchbase` for `CouchbaseException`) and platform errors (e.g. `IllegalArgument` for Java's `IllegalArgumentException`).
 * Retry reasons use the [RFC 0049](0049-sdk3-retry-handling.md) names (e.g. `KV_NOT_MY_VBUCKET`).  Where an SDK's retry reason has no RFC equivalent, it uses its own name.
 * Connection failures use these categories:
   * `ConnectTimeout`: the connection attempt timed out, at any stage.  The stage on the connect failed line says where.
