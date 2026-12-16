@@ -77,6 +77,9 @@ The log line should contain (with leeway based on what is readily obtainable on 
 * The connection string, subject to the SDK's usual log redaction for system-level data.
 * Every setting, with the value in effect, including defaults.  For example timeouts, security and certificate configuration, network, compression, app telemetry and periodic stats settings.
 * The number of cluster objects currently open in the process, where the SDK can count them.
+* Optionally, anything else about the runtime that helps triage, where it is easy to get: for example memory limits, or the garbage collector in use.
+
+Gathering any of this must never stop the line from being logged.
 
 Credentials are never included, per [Credentials never logged](#credentials-never-logged).
 
