@@ -609,8 +609,22 @@ Key design concerns:
 Terms used in this section:
 
 * Operation: one call to a user-facing SDK API, e.g. `get` or `getAllReplicas`.
-* Request: one request the SDK makes for an operation, kept across retries.  Most operations are one request; some send several (e.g. `getAllReplicas` sends one per copy).  Breakdown `req` lines follow requests.
-* Attempt: one send of a request to the server.  A request retried twice is three attempts.  Service lines count attempts.
+* Request: one request the SDK makes for an operation, kept across retries.  Breakdown `req` lines follow requests.  Encoding, retry waits and other SDK work belong to the request.  (The network component is comprised of one or more "attempts", defined next.)
+  * The majority of operations only have one request, so it is easy to accidentally treat them as interchangeable terms, but the distinction is useful for more complex operations like getAnyReplica and range scan.
+* Attempt: one network round trip within a request, from writing it to the connection to its response (for streaming services, the end of the stream).  A request retried twice is three attempts.  Service lines count attempts, and their latency is per attempt.
+
+Example:
+The operation collection.get() will always comprise a single request, which will usually consist of one attempt (network call), unless there are retries.
+The operation collection.getAllReplicas() will generally involve multiple requests (one per replica+active), which in turn will have one or more attempts (depending on retries).
+
+Different parts of the output will refer to requests or attempts (network calls), sometimes on the same line.
+The output does not use operations, the most user-facing concept.  
+Output space is limited and it is more useful to look at the layers below this; however, it may cause some confusion.  
+This is accepted: the logging is more for us and support than for users, and we need to track the different views (requests vs attempts).
+
+To call out some particular oddities that are likely to come up:
+* A window consisting of a single KV operation that timed out after 10 attempts could appear as `kv   n=10 err=1 ... p50=0.1/0.4` rather than `kv   n=1 err=1 ... p50=0.1/2500`.
+* And note in that snippet that n=10 refers to attempts, but err=1 refers to requests.
 
 ### Output
 
@@ -660,7 +674,7 @@ Expected KV outcomes that applications can reasonably use as control flow are ex
 Attempts failing with one of these are regarded as successful for the purposes of this RFC, and count towards the attempt count and latency as normal.
 A known limitation: SDKs raise `DocumentUnretrievable` when every replica request fails for any reason, not only `DocumentNotFound`, so this also hides e.g. a `getAnyReplica` where every replica timed out.  This is accepted, as a consequence of `DocumentUnretrievable` being too broad, rather than adding special handling here.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
-Every included error other than a timeout counts towards `breakdownOnOperationErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
+Every included error other than a timeout counts towards `breakdownOnRequestErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
 Errors caused by the request itself (e.g. `ParsingFailure`) do trigger breakdowns.  These should not reach production, so breakdowns from them should be rare, and it saves SDKs having to classify errors.
 
 What counts as an attempt, and how it is measured:
@@ -671,7 +685,7 @@ What counts as an attempt, and how it is measured:
   An accepted downside is that the latencies won't match exactly with the user's view, particularly when timeouts and retries are involved.
   To help provide both, breakdowns will include `req` lines (detailed below) that will more accurately tie to the user's view.
 * Retries do not show up in latency, since each attempt is measured separately.  They are visible instead in the `retry` field of the `net` line, by retry reason (e.g. `KV_TEMPORARY_FAILURE`).
-* A failure the user sees (e.g. a timeout) counts as one error, against the final attempt (or the most recent attempt, if none is in flight).
+* A request that fails counts as one error (e.g. a timeout), against its final attempt (or the most recent attempt, if none is in flight).  Attempts that fail and are retried are not errors: they show only in `retry`.
 * Requests the SDK makes for its own purposes count like any other: durability polling, polling for management changes to take effect, and a transaction's own requests (including staging, ATR and lost-transaction cleanup requests).
 * The exceptions are connection and config housekeeping, which is not counted: config fetches, connection setup (e.g. `HELLO`, SASL, select bucket), keep-alives, and collection ID fetches.
   The pings, whether made by `waitUntilReady` or an explicit ping, are counted.
@@ -697,7 +711,7 @@ The solution is breakdowns.
 If any breakdown threshold is met, the reasons are appended to the first line, and each line is followed by one line per sub-window, so the interval containing the problem can be seen at finer resolution:
 
 ```
-kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect ok=1 fail=0 · disconnect unexpected=1 closed=0 · issue detected: kv op_errors=2≥1, kv disconnects=1≥1, gc max=1.9s≥500ms
+kv    n=1.1M err=5(UnambiguousTimeout=3 RequestCanceled=2) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/2500@14:03:12 · connect ok=1 fail=0 · disconnect unexpected=1 closed=0 · issue detected: kv req_errors=2≥1, kv disconnects=1≥1, gc max=1.9s≥500ms
  └ 14:00 kv    n=240k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.0 max=5/28 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0
  ...
  └ 14:04 kv    n=233k err=0 srv/app ms p50=0.1/0.4 p99=0.4/2.2 max=6/40 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0
@@ -739,7 +753,7 @@ The overall goal is to break down the time spent handling requests as accurately
 * `in`: from the response arriving at the kernel layer to it being provided to the SDK, in the unlikely event that the network library provides this data.
 * `decode`: deserializing the response into the user's type, e.g. from JSON.  Where the SDK does this lazily in application code (e.g. when the application asks for a result's content), it can't be tracked here and this phase can be dropped.  It will ideally appear in `user` instead.
 * `retry`: waiting on retry backoffs, which in some SDKs may include waiting for a connection to become available.
-* `stream`: streaming services only, from the first response to the end of the stream.  This is server and network time where the SDK reads the whole stream itself (e.g. a blocking API), and also includes the application's backpressure where it reads the rows at its own pace.
+* `stream`: streaming services only, from the first response to the end of the stream.  This is server and network time where the SDK reads the whole stream itself (e.g. a blocking API), and also includes the application's backpressure where it reads the rows at its own pace.  Application work on each row that runs on SDK threads also shows here, not in `user`.
 * `user`: how long application callbacks on the completed request held an SDK thread, where it can be measured.  This comes after the request completes, so isn't part of its own time, but it can hold up other requests (seen as their `io_wait`).  Note this can be a particularly key real-world diagnostic tool.
 
 There are specific breakdown triggers, defined in the `Configuration` section, that most SDKs should be able to implement.  
@@ -758,8 +772,8 @@ Sub-windows are always collected, so the breakdown covers the interval in which 
 | `interval` | 5m | Minimum 10s, to prevent excessive logging.  Lower values raise an `InvalidArgumentException`. |
 | `subWindows` | 5 | Number of sub-windows per interval, for the breakdown.  Each sub-window is `interval / subWindows` long.  0 or 1 disables the breakdown. |
 | `sampleEvery` | 1 | Time 1 request in this many, so users can reduce the per-request cost.  1 times every request.  See [Sampling](#sampling).  Values below 1 raise an `InvalidArgumentException`. |
-| `breakdownOnOperationErrors` | 1 | Failed operations, excluding timeouts and expected errors.  0 disables this trigger. |
-| `breakdownOnOperationTimeouts` | 10 | Timed out operations (`UnambiguousTimeout` or `AmbiguousTimeout`).  0 disables this trigger. |
+| `breakdownOnRequestErrors` | 1 | Failed requests, excluding timeouts and expected errors.  0 disables this trigger. |
+| `breakdownOnRequestTimeouts` | 10 | Timed out requests (`UnambiguousTimeout` or `AmbiguousTimeout`).  0 disables this trigger. |
 | `breakdownOnUnexpectedDisconnects` | 1 | Unexpected disconnects, as defined in [KV connections](#kv-connections).  0 disables this trigger. |
 | `breakdownOnAvgProcessCpuPercent` | 90 | Mean process CPU over the interval, as a percentage of all available cores.  The mean rather than the peak, so brief spikes do not trigger it.  0 disables this trigger. |
 | `breakdownOnSdkDelay` | 1s | Max `sdk`, `io_wait` or `user` [phase](#breakdowns) time of any request.  These point to the SDK being slow, starved or blocked, e.g. by application code on SDK threads.  0 disables this trigger. |
@@ -773,12 +787,14 @@ Triggering on excess internal network queues, or particular errors from network 
 
 #### Sampling
 
-Timing a request costs a little on the thread completing it, often an IO thread, so is paid by every request on a busy application.
-`sampleEvery` lets users dial this down: with N > 1, only every Nth request is timed.
+There can be a small performance cost to the extra statistics tracking, so we offer sampling in the form of a `sampleEvery` configuration option: with N > 1, only every Nth request is timed.
 
 * Counts stay exact.  `n`, `err`, connection and retry counts include every attempt, so the error, timeout and disconnect breakdown triggers are unaffected.
 * Latency p50/p99/max, `srv`, and the `req` phase maxima come from the sampled requests only.  The maxima are no longer exact, so are shown as `samp_max` rather than `max`, and the first line shows the rate, e.g. `sample=1/100`.
 * Triggers based on timings (`breakdownOnSdkDelay`) are evaluated over the sampled requests only, so can miss a slow request that was not sampled.
+
+Sampling is per request, rather than operation.
+While this might seem counter-intuitive, it's often cheaper to implement this way, and everything that sampling feeds (the req lines and the phase maxima) is per request. Nothing in the output is per operation, so sampling per operation wouldn't make any line more accurate.
 
 ### Delivery to the application
 
