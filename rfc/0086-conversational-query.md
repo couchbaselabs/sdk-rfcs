@@ -501,8 +501,8 @@ Documentation should warn against storing secrets in Knowledge and explain the C
 | Go | | | |
 | Java | David Nault | 2026-12-03 | 1 |
 | Kotlin | David Nault | 2026-12-03 | 1 |
-| Node.js | | | |
+| Node.js | Jared Casey | 2026-12-17 | 1 |
 | PHP | Sergey Avseyev | 2026-11-24 | 1 |
-| Python | | | |
+| Python | Jared Casey | 2026-12-17 | 1 |
 | Ruby | Sergey Avseyev | 2026-11-24 | 1 |
 | Scala | Graham Pople | 2026-12-07 | 1 |
