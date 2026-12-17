@@ -673,6 +673,7 @@ Rather than listing what to include, we define what to exclude, so that new erro
 Expected KV outcomes that applications can reasonably use as control flow are excluded entirely.  The obvious ones are `DocumentNotFound` (and `DocumentUnretrievable`, its replica-read form), and `DocumentExists` for caching use-cases, and we will also include `CasMismatch`, `DocumentLocked`, `PathNotFound`, `PathExists` and `PathMismatch`.
 Attempts failing with one of these are regarded as successful for the purposes of this RFC, and count towards the attempt count and latency as normal.
 A known limitation: SDKs raise `DocumentUnretrievable` when every replica request fails for any reason, not only `DocumentNotFound`, so this also hides e.g. a `getAnyReplica` where every replica timed out.  This is accepted, as a consequence of `DocumentUnretrievable` being too broad, rather than adding special handling here.
+Requests the SDK cancels because the application is no longer waiting for them are not errors either, and are not counted: e.g. the other replica requests once a `getAnyReplica` has its first response.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
 Every included error other than a timeout counts towards `breakdownOnRequestErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
 Errors caused by the request itself (e.g. `ParsingFailure`) do trigger breakdowns.  These should not reach production, so breakdowns from them should be rare, and it saves SDKs having to classify errors.
@@ -722,7 +723,7 @@ query ...
 
 Sub-window lines are shown for each service that has a line in the interval, even if it had no activity in that particular sub-window.
 
-In a breakdown, each service line (and each of its sub-window lines) is also followed by a `req` line, showing where requests' time went:
+In a breakdown, each service line (and each of its sub-window lines) is also followed by a `req` line, showing where requests' time went.  It is omitted where no requests completed, as there is nothing to show:
 
 ```
 kv    n=1.1M err=3(UnambiguousTimeout=3) srv/app ms p50=0.1/0.4 p99=0.4/3.1 max=6/62@14:03:12 · connect ok=0 fail=0 · disconnect unexpected=0 closed=0 · issue detected: kv sdk_delay io_wait=2.4s≥1s
