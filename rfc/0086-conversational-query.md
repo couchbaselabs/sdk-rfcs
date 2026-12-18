@@ -505,4 +505,5 @@ Documentation should warn against storing secrets in Knowledge and explain the C
 | PHP | Sergey Avseyev | 2026-11-24 | 1 |
 | Python | Jared Casey | 2026-12-17 | 1 |
 | Ruby | Sergey Avseyev | 2026-11-24 | 1 |
+| Rust | Matt Wozakowski | 2026-12-18 | 1 |
 | Scala | Graham Pople | 2026-12-07 | 1 |
