@@ -672,7 +672,6 @@ Errors only include real failures.  Particularly useful to capture are: timeouts
 Rather than listing what to include, we define what to exclude, so that new error types count by default.
 Expected KV outcomes that applications can reasonably use as control flow are excluded entirely.  The obvious ones are `DocumentNotFound` (and `DocumentUnretrievable`, its replica-read form), and `DocumentExists` for caching use-cases, and we will also include `CasMismatch`, `DocumentLocked`, `PathNotFound`, `PathExists` and `PathMismatch`.
 Attempts failing with one of these are regarded as successful for the purposes of this RFC, and count towards the attempt count and latency as normal.
-A known limitation: SDKs raise `DocumentUnretrievable` when every replica request fails for any reason, not only `DocumentNotFound`, so this also hides e.g. a `getAnyReplica` where every replica timed out.  This is accepted, as a consequence of `DocumentUnretrievable` being too broad, rather than adding special handling here.
 Requests the SDK cancels because the application is no longer waiting for them are not errors either, and are not counted: e.g. the other replica requests once a `getAnyReplica` has its first response.
 All errors from HTTP services are included, including those caused by the request itself (e.g. `ParsingFailure`, `IndexNotFound`).
 Every included error other than a timeout counts towards `breakdownOnRequestErrors`.  (To be explicit: the excluded errors like `DocumentNotFound` do _not_ trigger breakdowns.)
@@ -691,7 +690,7 @@ What counts as an attempt, and how it is measured:
 * The exceptions are connection and config housekeeping, which is not counted: config fetches, connection setup (e.g. `HELLO`, SASL, select bucket), keep-alives, and collection ID fetches.
   The pings, whether made by `waitUntilReady` or an explicit ping, are counted.
 * Transactions do not get a line of their own.
-* Latency runs from the request being sent to its response.  For streaming services (query, analytics, search, views) it runs to the end of the stream, and the attempt is counted then.  The end of the stream is when the SDK has read all of it, or the connection closes.  Where the application reads the rows at its own pace, this includes its backpressure.  Where the SDK reads the rest of the stream even if the application cancels or never reads the rows, latency runs until it has done so.  An error arriving in the stream is counted with the attempt.
+* Latency runs from the request being sent to its response.  An attempt that ends without a response (e.g. it times out, or its connection drops) has latency from being sent until the SDK stops waiting for it.  For streaming services (query, analytics, search, views) it runs to the end of the stream, and the attempt is counted then.  The end of the stream is when the SDK has read all of it, or the connection closes.  Where the application reads the rows at its own pace, this includes its backpressure.  Where the SDK reads the rest of the stream even if the application cancels or never reads the rows, latency runs until it has done so.  An error arriving in the stream is counted with the attempt.
 * `srv` is the duration the server reports in the KV response, shown as `-` if it was not reported.
 * p50 and p99 may be approximate (e.g. from a histogram with ~1% error).  `max` should be exact (unless [sampling](#sampling) is on), and its time is when the attempt that first reached it completed (for streaming services, when its stream ended).
 
@@ -778,6 +777,8 @@ Sub-windows are always collected, so the breakdown covers the interval in which 
 | `breakdownOnUnexpectedDisconnects` | 1 | Unexpected disconnects, as defined in [KV connections](#kv-connections).  0 disables this trigger. |
 | `breakdownOnAvgProcessCpuPercent` | 90 | Mean process CPU over the interval, as a percentage of all available cores.  The mean rather than the peak, so brief spikes do not trigger it.  0 disables this trigger. |
 | `breakdownOnSdkDelay` | 1s | Max `sdk`, `io_wait` or `user` [phase](#breakdowns) time of any request.  These point to the SDK being slow, starved or blocked, e.g. by application code on SDK threads.  0 disables this trigger. |
+
+The defaults above are starting points, not commitments: SDKs may change them over time (particularly `sampleEvery` and the breakdown thresholds) as we learn from real use.  The setting names and meanings are the stable API.  User and API docs should not state the default values, only that if a setting is not specified the SDK chooses an appropriate default, which may change between releases.  This applies to all defaults in this RFC, including the `maxAllowedInstances` limit.
 
 Breakdown thresholds are evaluated over the whole interval, and are met when the value is ≥ the threshold.
 
