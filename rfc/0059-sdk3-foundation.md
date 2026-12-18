@@ -473,7 +473,7 @@ Throws
 
 ## The ICollection interface
 
-The Collection interface is the main programming API for document and sub-document CRUD. Note that the Collection Identifier value is not exposed publicly, but should be logged internally at the INFO level when it has changed.
+The Collection interface is the main programming API for document and sub-document CRUD. Note that the Collection Identifier value is not exposed publicly, but should be logged internally at the INFO level when it has changed. See [Collection Identifiers](#collection-identifiers) for how SDKs look it up and cache it, including the requirement when a bucket is recreated.
 
 ```csharp
 interface ICollection{
@@ -762,6 +762,33 @@ The following represents a list of types which should be implemented by each SDK
 
 # Appendix
 
+## Collection Identifiers
+
+**Note:** This appendix does not apply to `couchbase2://`, where requests carry the collection name and the SDK never sees a CID.
+
+KV requests identify a collection by its collection identifier (CID).
+The SDK looks up the CID with `GET_COLLECTION_ID` (opcode `0xbb`) and caches it.
+
+### Collections Recreated in the Same Bucket
+
+A bucket never reuses a CID, so a recreated collection gets a new one.
+A request with the old CID fails with `UnknownCollection` (`0x88`), which [SDK-RFC#49 Retry Handling](0049-sdk3-retry-handling.md) lists as retryable (`KV_COLLECTION_OUTDATED`).
+The SDK looks up the CID again before retrying.
+
+### Bucket Incarnations
+
+If a bucket is dropped and recreated with the same name, the new bucket assigns CIDs from the beginning again.
+A CID cached for the old bucket can name a different collection in the new one.
+The server can't detect this, so a write silently goes to the wrong collection.
+
+Each incarnation of a bucket has a different UUID: the `uuid` field of the bucket config.
+
+An SDK **must not** send a KV request with a CID obtained from a different incarnation of the bucket than the one the connection is talking to.
+
+Clearing the cache when the SDK sees a bucket config with a new UUID is not enough on its own, because a connection can select the recreated bucket before the SDK receives that config.
+
+The default collection is always CID `0`, so it is not affected.
+
 ## LEB128 Test Data
 
 The KV team has provided some test data that describes a range of CID values and the expected encoded byte array. The test data can be seen here: <https://github.com/couchbase/kv_engine/blob/master/docs/Collections.md#leb128-encoded-examples>
@@ -860,6 +887,11 @@ APIs that are marked as Committed have a stable implementation. Uncommitted and 
 
   - Converted to Markdown.
   - Reorganized Configuration section to be more readable.
+
+- December 18, 2026 - Revision #7 (by David Nault)
+
+  - Added appendix "Collection Identifiers", which forbids using a collection identifier from a different incarnation of a bucket, identified by the bucket's UUID (SDK-56).
+    It also describes how a stale collection identifier is handled when a collection is recreated in the same bucket.
 
 # Signoff
 
